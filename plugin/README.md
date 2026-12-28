@@ -4,6 +4,8 @@ Claude gets one tool, `chart`. It calls it on a data file (or on rows it worked 
 see the chart in colour under the call. Claude gets the same chart as text with exact numbers.
 This is version 0.1.0, an early version.
 
+![Claude Code: trend draws daily signups with the peak marked and Claude says which day jumped](https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/claude-code.png)
+
 ## Install
 
 One command, plugin and program together (needs npm):

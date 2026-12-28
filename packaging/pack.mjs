@@ -116,7 +116,7 @@ pack('pi-trendsetter', dir => {
     files: ['trend.ts', 'CHANGELOG.md'],
     pi: {
       extensions: ['./trend.ts'],
-      image: 'https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/trend.png',
+      image: 'https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/pi-line.png',
     },
     optionalDependencies: programs,
     peerDependencies: { '@earendil-works/pi-coding-agent': '*', '@earendil-works/pi-tui': '*' },

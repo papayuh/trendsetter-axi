@@ -5,7 +5,9 @@ Terminal charts for [Pi](https://github.com/earendil-works/pi). The model gets o
 call. The model gets the same chart as text with exact numbers. This is version 0.1.0, an early
 version.
 
-![A chart drawn by trend](https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/trend.png)
+![Pi: a question is typed, trend draws a line chart with the spike marked, and Pi answers](https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/pi.gif)
+
+![Pi: trend draws a bar chart of support channels and Pi says which is slowest](https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/pi-bar.png)
 
 ```sh
 pi install npm:pi-trendsetter
