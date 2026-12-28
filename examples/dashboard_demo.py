@@ -11,7 +11,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.ticker import MultipleLocator
 
-from trendsetter_axi import dashboard
+from trendsetter_cli import dashboard
 
 
 def make_figures(step=0):

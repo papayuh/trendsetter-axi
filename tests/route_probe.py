@@ -3,8 +3,8 @@ import json
 import sys
 
 if '--eager' in sys.argv:
-    from trendsetter_axi import core, mpl, svg
-import trendsetter_axi as axi
+    from trendsetter_cli import core, mpl, svg
+import trendsetter_cli as axi
 
 SVG = '<svg width="200" height="100"><path d="M10 80 L80 20 L180 60" fill="none" stroke="blue"/></svg>'
 results = []

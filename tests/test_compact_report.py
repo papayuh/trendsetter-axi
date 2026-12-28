@@ -6,7 +6,7 @@ import sys
 from matplotlib.figure import Figure
 import pytest
 
-from trendsetter_axi import CompactResult, render_compact, render_ranking
+from trendsetter_cli import CompactResult, render_compact, render_ranking
 
 
 @pytest.mark.parametrize('cols,rows,top_k', [(60, 8, None), (60, 2, None), (3, 1, None), (60, 3, 1)])
@@ -30,7 +30,7 @@ def test_ranking_report_keeps_exact_source_values_and_context(cols, rows, top_k)
 
 def test_ranking_report_stays_dependency_light_in_fresh_interpreter():
     code = '''import json, sys
-from trendsetter_axi import render_ranking
+from trendsetter_cli import render_ranking
 r = render_ranking(['North', 'South'], [-9, 3], max_rows=1)
 print(json.dumps([r.summary(), r.losses, 'numpy' in sys.modules, 'matplotlib' in sys.modules]))
 '''

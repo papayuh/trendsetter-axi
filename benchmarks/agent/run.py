@@ -37,7 +37,7 @@ import matplotlib.pyplot as plt
 sys.path.insert(0, str(Path(__file__).parent))
 from charts import CHARTS  # noqa: E402
 from heldout import HELDOUT  # noqa: E402
-from trendsetter_axi import render  # noqa: E402
+from trendsetter_cli import render  # noqa: E402
 
 HERE = Path(__file__).parent
 COLS, DPI = 80, 100

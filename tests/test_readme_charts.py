@@ -3,7 +3,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pytest
 
-import trendsetter_axi
+import trendsetter_cli
 from examples.gallery import CHARTS
 from examples.readme_charts import IDS, SGR
 
@@ -17,8 +17,8 @@ def test_readme_charts_match_current_output(chart_id):
     with plt.rc_context(plt.rcParamsDefault):
         fig = chart["make"]()
         try:
-            assert trendsetter_axi.render_figure(fig, 80) == expected
-            colored = trendsetter_axi.render_figure(fig, 80, color=True)
+            assert trendsetter_cli.render_figure(fig, 80) == expected
+            colored = trendsetter_cli.render_figure(fig, 80, color=True)
             assert SGR.sub("", colored) == expected
         finally:
             plt.close(fig)

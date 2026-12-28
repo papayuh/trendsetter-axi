@@ -47,7 +47,7 @@ class TextRenderer(RendererBase):
     def _get_font_height_metrics(self, prop):
         # Matplotlib 3.11+ measures line heights separately from text widths.
         return self.cv.ch / 1.2, 0, 0  # ascent, descent, line gap in display units
-    def open_group(self, s, gid=None): self.groups.append(gid if gid and gid.startswith('trendsetter_axi-candle-') else s or "")
+    def open_group(self, s, gid=None): self.groups.append(gid if gid and gid.startswith('trendsetter_cli-candle-') else s or "")
     def close_group(self, s):
         if self.groups: self.groups.pop()
     def option_image_nocomposite(self): return True
@@ -91,7 +91,7 @@ class TextRenderer(RendererBase):
         if self._in("text") or self._in("annotation") or self._in("tick"): return  # Text bbox patch, gridlines: not data
         polys = [self._flip(p) for p in path.to_polygons(transform, closed_only=False)]
         clip, role = self._clip(gc), self._role()
-        candle = next((g.removeprefix('trendsetter_axi-candle-') for g in self.groups if g.startswith('trendsetter_axi-candle-')), None)
+        candle = next((g.removeprefix('trendsetter_cli-candle-') for g in self.groups if g.startswith('trendsetter_cli-candle-')), None)
         if candle:
             rgb, _ = self._rgb(rgbFace if rgbFace is not None else gc.get_rgb())
             self.cv.candle(polys, rgb, clip, candle)

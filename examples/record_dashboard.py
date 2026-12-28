@@ -106,7 +106,7 @@ def main():
         tail = b''
         while select.select([master], [], [], .1)[0]:
             tail += os.read(master, 1 << 18)
-        from trendsetter_axi.viewer import LEAVE
+        from trendsetter_cli.viewer import LEAVE
         if LEAVE.encode() not in tail:
             raise RuntimeError('dashboard failed to restore the cursor/mouse/screen')
     frames[0].save(ROOT / 'docs/dashboard-live.gif', save_all=True, append_images=frames[1:],

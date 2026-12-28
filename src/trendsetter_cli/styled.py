@@ -418,7 +418,7 @@ def draw(viewer, *, interactive=True, color=True):
         caption = 'gray: context · yellow: selection · white: OLS trend (data units)' if v.has_scatter else 'Hover inspects exact source values; lines report the nearest stored knot.'
         s.put(v.rows - 3, 1, caption, MUTED)
     controls = 'drag brush  hover inspect  x clear  q quit' if v.has_scatter else 'hover inspect  q quit'
-    s.put(v.rows - 1, 1, controls if interactive else 'trendsetter-axi · static terminal view · call interact(fig) to explore', MUTED)
+    s.put(v.rows - 1, 1, controls if interactive else 'trendsetter-cli · static terminal view · call interact(fig) to explore', MUTED)
     return s.text(color)
 
 

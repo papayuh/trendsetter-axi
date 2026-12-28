@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 from matplotlib.figure import Figure
 import numpy as np
 
-from trendsetter_axi import render_figure
+from trendsetter_cli import render_figure
 
 
 def figure(n):

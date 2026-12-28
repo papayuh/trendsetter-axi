@@ -35,7 +35,7 @@ const common = {
   version,
   license: 'MIT',
   author: 'papayuh',
-  repository: { type: 'git', url: 'git+https://github.com/papayuh/trendsetter-axi.git' },
+  repository: { type: 'git', url: 'git+https://github.com/papayuh/trendsetter-cli.git' },
 }
 
 rmSync(out, { recursive: true, force: true })
@@ -116,7 +116,7 @@ pack('pi-trendsetter', dir => {
     files: ['trend.ts', 'CHANGELOG.md'],
     pi: {
       extensions: ['./trend.ts'],
-      image: 'https://raw.githubusercontent.com/papayuh/trendsetter-axi/main/docs/trend.png',
+      image: 'https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/trend.png',
     },
     optionalDependencies: programs,
     peerDependencies: { '@earendil-works/pi-coding-agent': '*', '@earendil-works/pi-tui': '*' },

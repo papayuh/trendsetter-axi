@@ -4,8 +4,8 @@ import math
 from matplotlib.figure import Figure
 import pytest
 
-from trendsetter_axi import DisplayPreferences, Surface, present, render, render_compact, render_ranking
-from trendsetter_axi.cells import width
+from trendsetter_cli import DisplayPreferences, Surface, present, render, render_compact, render_ranking
+from trendsetter_cli.cells import width
 
 NAMES = ['Retail servicing', 'Direct lending', 'Partner channel', 'Branch operations',
          'Digital acquisition', 'Wholesale lending', 'Application support', 'Field underwriting',

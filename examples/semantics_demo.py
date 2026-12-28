@@ -4,7 +4,7 @@ Run against baseline and current package via PYTHONPATH; save stdout as plain te
 """
 import numpy as np
 from matplotlib.figure import Figure
-from trendsetter_axi import render
+from trendsetter_cli import render
 
 
 def main():

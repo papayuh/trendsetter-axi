@@ -13,4 +13,4 @@ The package brings a ready-built program for macOS (Apple silicon and Intel), Li
 arm64, 32-bit ARM) and Windows x64. Nothing is compiled or downloaded by a script.
 
 Source, limits and the plugins for Claude Code and Pi:
-<https://github.com/papayuh/trendsetter-axi>
+<https://github.com/papayuh/trendsetter-cli>

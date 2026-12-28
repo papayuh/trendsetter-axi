@@ -4,8 +4,8 @@ import base64, os, struct, subprocess, sys, textwrap, zlib
 
 import pytest
 
-import trendsetter_axi as tsa
-from trendsetter_axi import svg as tsvg
+import trendsetter_cli as tsa
+from trendsetter_cli import svg as tsvg
 
 HEAD = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="400" height="100" viewBox="0 0 400 100">'
 RECT = '<rect x="150" y="20" width="100" height="60" fill="#d62728"{}/>'
@@ -31,7 +31,7 @@ def test_use_fanout_hits_the_work_budget():
         import resource, sys, time
         resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
-        import trendsetter_axi as tsa
+        import trendsetter_cli as tsa
         t = time.perf_counter()
         try:
             tsa.render_svg({svg!r}, 80)

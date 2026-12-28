@@ -57,7 +57,7 @@ def records(svg_dir):
     from examples import demo
     from examples.gallery import CHARTS
     from examples.compact_demo import NAMES
-    from trendsetter_axi import render, render_compact, render_figure
+    from trendsetter_cli import render, render_compact, render_figure
 
     cases = [(c["id"], c["lib"], c["make"]) for c in CHARTS]
     cases += [("demo-" + name, "matplotlib", getattr(demo, name))

@@ -31,7 +31,7 @@ def ranking():
 
 def child(route):
     start = time.perf_counter()
-    import trendsetter_axi as axi
+    import trendsetter_cli as axi
     if route == 'import':
         value = ''
     elif route == 'svg':
@@ -83,7 +83,7 @@ def main():
     results = {name: {} for name in sources}
     for route in routes:
         variants = [name for name, source in sources.items() if 'compact' not in route or
-                    (Path(source) / 'trendsetter_axi' / 'compact.py').exists()]
+                    (Path(source) / 'trendsetter_cli' / 'compact.py').exists()]
         def sample(name):
             env = dict(os.environ, PYTHONPATH=str(Path(sources[name]).resolve()), MPLBACKEND='Agg')
             return json.loads(subprocess.check_output([sys.executable, __file__, '--child', route], env=env))
@@ -102,12 +102,12 @@ def main():
             assert results['before'][route]['output'] == results['after'][route]['output']
             assert results['before'][route]['output_bytes'] == results['after'][route]['output_bytes']
     sizes, versions = {}, {}
-    for name in ('trendsetter-axi', 'numpy', 'matplotlib', 'wcwidth'):
+    for name in ('trendsetter-cli', 'numpy', 'matplotlib', 'wcwidth'):
         dist = importlib.metadata.distribution(name)
         versions[name] = dist.version
         sizes[name] = sum(p.stat().st_size for f in dist.files or []
                           if (p := Path(dist.locate_file(f))).is_file())
-    source_bytes = {name: sum(p.stat().st_size for p in (Path(source) / 'trendsetter_axi').rglob('*')
+    source_bytes = {name: sum(p.stat().st_size for p in (Path(source) / 'trendsetter_cli').rglob('*')
                               if p.is_file() and '__pycache__' not in p.parts)
                     for name, source in sources.items()}
     report = dict(python=sys.version, versions=versions, installed_bytes=sizes,

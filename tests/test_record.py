@@ -12,7 +12,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 import pytest
 
-from trendsetter_axi import from_figure, query, render
+from trendsetter_cli import from_figure, query, render
 from test_handoff_fixtures import forecast, survival
 
 
@@ -133,7 +133,7 @@ def test_bar_geometry_keeps_base_top_and_visibility(horizontal):
 
 
 def test_eligibility_gaps_identity_and_coverage_share_describe():
-    from trendsetter_axi.mpl import describe
+    from trendsetter_cli.mpl import describe
     ax = line([0, 1, 2, 3, 4], [0, 1, np.nan, 3, 4])
     ax.plot([90, 91], visible=False, label='hidden')
     ax.scatter([0, 1, 2], np.ma.array([1, 999, 3], mask=[0, 1, 0]), label='masked')
@@ -217,7 +217,7 @@ def test_crossing_and_step_boundaries(style, x):
 
 
 def test_crossing_validates_dense_arrays_once(monkeypatch):
-    from trendsetter_axi import queries
+    from trendsetter_cli import queries
     rec = from_figure(line().figure)
     n = 2000
     rec['marks'][0].update(x=list(range(n)), y=list(range(n)))
@@ -543,7 +543,7 @@ def test_invalid_predicates_fail_without_rows(expression):
 
 
 def test_predicate_is_parsed_once_before_scanning(monkeypatch):
-    from trendsetter_axi import queries
+    from trendsetter_cli import queries
     rec = from_figure(line().figure)
     parse = queries.ast.parse
     calls = []
@@ -566,7 +566,7 @@ def test_record_reader_never_draws(monkeypatch):
 
 
 def test_public_query_remains_callable_after_lazy_import():
-    import trendsetter_axi as tsa
+    import trendsetter_cli as tsa
     rec = tsa.from_figure(line().figure)
     for _ in range(2): assert tsa.query(rec, 'value_at', 'A', 5)['answer'] == 5
 
@@ -576,7 +576,7 @@ def test_cli_and_imports_are_lazy(tmp_path):
     path = tmp_path / 'record.json'
     path.write_text(json.dumps(rec))
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([os.path.abspath('src'), os.environ.get('PYTHONPATH', '')]))
-    result = subprocess.run([sys.executable, '-m', 'trendsetter_axi.queries', str(path), 'value_at', 'A', '5'], env=env, text=True, capture_output=True, check=True)
+    result = subprocess.run([sys.executable, '-m', 'trendsetter_cli.queries', str(path), 'value_at', 'A', '5'], env=env, text=True, capture_output=True, check=True)
     assert json.loads(result.stdout)['answer'] == 5
-    result = subprocess.run([sys.executable, '-c', "import sys, trendsetter_axi; assert not {'numpy','matplotlib','trendsetter_axi.record','trendsetter_axi.queries'} & sys.modules.keys(); from trendsetter_axi.queries import query; assert not {'numpy','matplotlib','trendsetter_axi.record'} & sys.modules.keys()"], env=env, text=True, capture_output=True)
+    result = subprocess.run([sys.executable, '-c', "import sys, trendsetter_cli; assert not {'numpy','matplotlib','trendsetter_cli.record','trendsetter_cli.queries'} & sys.modules.keys(); from trendsetter_cli.queries import query; assert not {'numpy','matplotlib','trendsetter_cli.record'} & sys.modules.keys()"], env=env, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

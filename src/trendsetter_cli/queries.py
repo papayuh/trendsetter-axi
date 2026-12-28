@@ -1,4 +1,4 @@
-"""Experimental stdlib-only chart queries. CLI: python -m trendsetter_axi.queries."""
+"""Experimental stdlib-only chart queries. CLI: python -m trendsetter_cli.queries."""
 import ast
 import bisect
 import json
