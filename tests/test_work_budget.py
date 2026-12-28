@@ -7,8 +7,8 @@ from matplotlib.figure import Figure
 import numpy as np
 import pytest
 
-from trendsetter_axi import render_figure, render_svg
-from trendsetter_axi.core import Canvas
+from trendsetter_cli import render_figure, render_svg
+from trendsetter_cli.core import Canvas
 
 
 def legacy_line_dots(cv, p, dashes, clip=None, staircase=False):

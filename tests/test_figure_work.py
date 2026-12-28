@@ -8,8 +8,8 @@ from matplotlib.figure import Figure
 import numpy as np
 import pytest
 
-import trendsetter_axi as tsa
-from trendsetter_axi import mpl
+import trendsetter_cli as tsa
+from trendsetter_cli import mpl
 from benchmarks.render_identity import custom_artist, quiver
 
 

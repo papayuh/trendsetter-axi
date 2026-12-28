@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 from wcwidth import wcswidth
 
-import trendsetter_axi as tsa
-from trendsetter_axi import core, mpl
-from trendsetter_axi.cells import width
+import trendsetter_cli as tsa
+from trendsetter_cli import core, mpl
+from trendsetter_cli.cells import width
 
 
 def figure(build, figsize=(8, 3)):
@@ -456,7 +456,7 @@ def test_errorbar_only_plot_is_described(close, kw, field, values):
 @pytest.mark.parametrize("kind", ["pie", "contour", "patch", "empty"])
 def test_unsupported_artists_are_listed(close, kind):
     from matplotlib.patches import Rectangle
-    from trendsetter_axi.result import FIGURE
+    from trendsetter_cli.result import FIGURE
     fig, ax = plt.subplots(figsize=(8, 3))
     expected = []
     if kind == "pie":
@@ -596,7 +596,7 @@ def test_errorbar_duplicate_alignment_is_unknown_only_when_sparse(close, axis, s
 
 @pytest.mark.parametrize("axis", ["x", "y"])
 def test_sparse_errorbar_alignment_has_linear_scan_budget(close, monkeypatch, axis):
-    from trendsetter_axi.mpl import describe
+    from trendsetter_cli.mpl import describe
     n = 10000
     x = np.arange(float(n))
     fig = figure(lambda ax: ax.errorbar(x, 2 * x + 4, errorevery=2, **{axis + "err": 3}))

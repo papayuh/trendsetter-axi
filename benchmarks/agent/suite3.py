@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 import suite2 as old
-from trendsetter_axi import from_figure
+from trendsetter_cli import from_figure
 
 HERE, ROOT = old.HERE, old.ROOT
 MANIFEST = HERE / "manifests/suite3.json"
@@ -29,7 +29,7 @@ crossing(line,line_or_number), count_where(predicate,table=null), check(claim), 
 Predicates allow column names, constants, arithmetic, comparisons, and/or/not.
 count_where needs an attached records table or explicit row objects you supply;
 no hidden source data is attached. facts reports eligible geometry, not population intent.
-The tool runs python -m trendsetter_axi.queries on this exact record; it returns
+The tool runs python -m trendsetter_cli.queries on this exact record; it returns
 answer, evidence, convention and possibly unavailable. No other tool exists.
 You may make at most four query requests, then must return the question-ID answer object.
 '''.strip()
@@ -168,7 +168,7 @@ def execute_query(path, request):
     operation, args = request["operation"], request["args"]
     if operation not in OPERATIONS or not isinstance(args, list) or len(json.dumps(args)) > 32768:
         return dict(answer=None, unavailable="unsupported operation or invalid/oversized argument list")
-    cmd = [sys.executable, "-m", "trendsetter_axi.queries", str(path.resolve()), operation]
+    cmd = [sys.executable, "-m", "trendsetter_cli.queries", str(path.resolve()), operation]
     cmd += [json.dumps(arg, allow_nan=False) for arg in args]
     env = old.child_env()
     env["PYTHONPATH"] = str(ROOT / "src")

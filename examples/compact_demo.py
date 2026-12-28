@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 
 from matplotlib.figure import Figure
-from trendsetter_axi import render, render_compact
+from trendsetter_cli import render, render_compact
 
 NAMES = ['Retail servicing', 'Direct lending', 'Partner channel', 'Branch operations',
          'Digital acquisition', 'Wholesale lending', 'Application support', 'Field underwriting',

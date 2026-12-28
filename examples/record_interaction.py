@@ -87,7 +87,7 @@ def report(button, col, row, up=False):
 
 def script():
     from scatter_brush import make_figure
-    from trendsetter_axi.viewer import make_viewer
+    from trendsetter_cli.viewer import make_viewer
 
     viewer = make_viewer(make_figure())
     viewer.layout(COLS, ROWS)

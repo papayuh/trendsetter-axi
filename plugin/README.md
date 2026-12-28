@@ -9,7 +9,7 @@ This is version 0.1.0, an early version.
 One command, plugin and program together (needs npm):
 
 ```sh
-claude plugin install trend --marketplace papayuh/trendsetter-axi
+claude plugin install trend --marketplace papayuh/trendsetter-cli
 ```
 
 If you installed the plugin from Anthropic's directory, it does not carry the program. Install

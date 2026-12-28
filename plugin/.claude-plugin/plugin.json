@@ -5,8 +5,8 @@
   "author": {
     "name": "papayuh"
   },
-  "homepage": "https://github.com/papayuh/trendsetter-axi",
-  "repository": "https://github.com/papayuh/trendsetter-axi",
+  "homepage": "https://github.com/papayuh/trendsetter-cli",
+  "repository": "https://github.com/papayuh/trendsetter-cli",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
   "network": {

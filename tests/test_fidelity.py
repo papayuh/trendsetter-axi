@@ -14,8 +14,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-import trendsetter_axi as tsa
-from trendsetter_axi.cells import SGR
+import trendsetter_cli as tsa
+from trendsetter_cli.cells import SGR
 
 BRAILLE = re.compile("[⠁-⣿]")      # a braille cell with at least one dot
 BLOCKS = re.compile("[▀-▟]")

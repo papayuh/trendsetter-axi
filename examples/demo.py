@@ -1,4 +1,4 @@
-"""Fixed demo of trendsetter-axi. Run: python examples/demo.py [--cols N] [--section NAME]
+"""Fixed demo of trendsetter-cli. Run: python examples/demo.py [--cols N] [--section NAME]
 
 Data and seeds are fixed, so chart text is identical run to run. Timings are
 the only varying output; they print on lines starting with "[timing]".
@@ -12,8 +12,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from trendsetter_axi import render_figure, render_svg
-from trendsetter_axi.cells import width
+from trendsetter_cli import render_figure, render_svg
+from trendsetter_cli.cells import width
 
 GALLERY = ["01_mpl_line", "05_mpl_groupbar", "07_mpl_hist", "08_mpl_box", "46_mpl_spaghetti", "50_mpl_twinx"]
 

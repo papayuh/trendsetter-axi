@@ -13,7 +13,7 @@ class BlockPandas(MetaPathFinder):
 
 
 sys.meta_path.insert(0, BlockPandas())
-import trendsetter_axi as axi
+import trendsetter_cli as axi
 
 assert 'numpy' not in sys.modules and 'matplotlib' not in sys.modules
 assert '#' in axi.render_ranking(['one'], [1], ascii=True).text

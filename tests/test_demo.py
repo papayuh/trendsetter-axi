@@ -1,7 +1,7 @@
 import re
 
 from examples import demo
-from trendsetter_axi.cells import width
+from trendsetter_cli.cells import width
 
 COLS = 60
 

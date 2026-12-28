@@ -6,9 +6,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pytest
 
-import trendsetter_axi as tsa
+import trendsetter_cli as tsa
 from examples.gallery import CHARTS
-from trendsetter_axi.cells import width
+from trendsetter_cli.cells import width
 
 BY_ID = {c["id"]: c for c in CHARTS}
 INK = re.compile("[\u2800-\u28ff\u2580-\u259f•●×▲◆■○△┬┴]")   # braille dots, blocks, markers, box-plot joints: data, not the frame

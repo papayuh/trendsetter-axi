@@ -467,7 +467,7 @@ def main(argv=None):
     import json
 
     parser = argparse.ArgumentParser(description="Explore a saved trendsetter chart record (POSIX TTY required)")
-    parser.add_argument("record", help="JSON from trendsetter_axi.from_figure(fig)")
+    parser.add_argument("record", help="JSON from trendsetter_cli.from_figure(fig)")
     args = parser.parse_args(argv)
     try:
         with open(args.record, encoding="utf-8") as f:

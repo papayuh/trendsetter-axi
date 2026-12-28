@@ -351,7 +351,7 @@ class Dashboard:
             if p.kind == 'bars':
                 text += f' base={p.base!r} top={p.top!r} value={p.top - p.base!r}'
             screen.put(self.rows - 2, 1, truncate(text, max(0, self.cols - 2)), INK)
-        controls = 'hover inspect · drag scatter brush · 1-9 focus · x clear · q quit' if interactive else 'trendsetter-axi · static dashboard · interactive=True to explore'
+        controls = 'hover inspect · drag scatter brush · 1-9 focus · x clear · q quit' if interactive else 'trendsetter-cli · static dashboard · interactive=True to explore'
         screen.put(self.rows - 1, 1, truncate(controls, max(0, self.cols - 2)), MUTED)
         return screen.text(self.color)
 

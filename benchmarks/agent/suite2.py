@@ -21,7 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
-from trendsetter_axi import render
+from trendsetter_cli import render
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]

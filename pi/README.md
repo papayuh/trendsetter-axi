@@ -10,7 +10,7 @@ with 256 colours.
 ## Try it for one session
 
 ```sh
-pi -e /abs/path/to/trendsetter-axi/pi/trend.ts
+pi -e /abs/path/to/trendsetter-cli/pi/trend.ts
 ```
 
 Then ask, for example, `show me how latency changed in latency.csv`.
@@ -21,13 +21,13 @@ Either link the file into Pi's global extensions folder:
 
 ```sh
 mkdir -p ~/.pi/agent/extensions
-ln -s /abs/path/to/trendsetter-axi/pi/trend.ts ~/.pi/agent/extensions/trend.ts
+ln -s /abs/path/to/trendsetter-cli/pi/trend.ts ~/.pi/agent/extensions/trend.ts
 ```
 
 or add its path to `~/.pi/agent/settings.json`:
 
 ```json
-{ "extensions": ["/abs/path/to/trendsetter-axi/pi/trend.ts"] }
+{ "extensions": ["/abs/path/to/trendsetter-cli/pi/trend.ts"] }
 ```
 
 ## Environment variables

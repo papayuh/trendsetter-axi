@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from wcwidth import wcswidth
 
-from trendsetter_axi import core, render_figure, render_svg
-from trendsetter_axi.cells import clusters, pack_entries, slice_cells, truncate, width, wrap
-from trendsetter_axi.core import Canvas
-from trendsetter_axi.mpl import render, TextRenderer
+from trendsetter_cli import core, render_figure, render_svg
+from trendsetter_cli.cells import clusters, pack_entries, slice_cells, truncate, width, wrap
+from trendsetter_cli.core import Canvas
+from trendsetter_cli.mpl import render, TextRenderer
 
 ANSI = re.compile(r"\x1b\[[0-9;:]*m")
 
@@ -144,7 +144,7 @@ def test_artist_text_strips_control_bytes_but_keeps_layout():
 def test_terminal_text_height_uses_cells_not_font_metrics(fontsize):
     from matplotlib.figure import Figure
     from matplotlib.text import Text
-    from trendsetter_axi.mpl import CH, CW, TextRenderer
+    from trendsetter_cli.mpl import CH, CW, TextRenderer
 
     text = Text(0, 0, "README", fontsize=fontsize)
     text.set_figure(Figure(dpi=72))

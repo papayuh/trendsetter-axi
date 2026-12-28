@@ -9,11 +9,11 @@ import signal
 from matplotlib.figure import Figure
 import pytest
 
-import trendsetter_axi as ts
-from trendsetter_axi import dashboards as impl
-from trendsetter_axi import viewer as terminal_impl
-from trendsetter_axi.cells import SGR, width
-from trendsetter_axi.dashboards import Dashboard, Tile, layout
+import trendsetter_cli as ts
+from trendsetter_cli import dashboards as impl
+from trendsetter_cli import viewer as terminal_impl
+from trendsetter_cli.cells import SGR, width
+from trendsetter_cli.dashboards import Dashboard, Tile, layout
 
 
 def figure(kind='line', title='Source chart'):

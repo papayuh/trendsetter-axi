@@ -9,10 +9,10 @@ from matplotlib.figure import Figure
 import numpy as np
 import pytest
 
-from trendsetter_axi import from_figure, interact, render, render_styled
-from trendsetter_axi.cells import SGR, clean_text, width
-from trendsetter_axi.styled import PALETTE, RIGHT, TIP_BG, UP, draw
-from trendsetter_axi.viewer import line_edges, make_viewer
+from trendsetter_cli import from_figure, interact, render, render_styled
+from trendsetter_cli.cells import SGR, clean_text, width
+from trendsetter_cli.styled import PALETTE, RIGHT, TIP_BG, UP, draw
+from trendsetter_cli.viewer import line_edges, make_viewer
 
 
 def model(source, cols=120, rows=38):
@@ -23,7 +23,7 @@ def model(source, cols=120, rows=38):
 
 @pytest.fixture
 def open_interaction(monkeypatch):
-    from trendsetter_axi import viewer as impl
+    from trendsetter_cli import viewer as impl
 
     opened = []
 
@@ -600,7 +600,7 @@ def test_fractional_line_bar_overlap_keeps_painter_precedence(line_foreground):
 
 @pytest.mark.parametrize('saved', [False, True])
 def test_dense_continuous_lines_retain_batched_rasterization(monkeypatch, saved):
-    from trendsetter_axi.core import Canvas
+    from trendsetter_cli.core import Canvas
 
     ax = Figure().subplots()
     xs = np.linspace(0, 100, 100_000)
@@ -633,7 +633,7 @@ def test_dense_continuous_lines_retain_batched_rasterization(monkeypatch, saved)
 @pytest.mark.parametrize('style', ['default', 'steps-pre', 'steps-post', 'steps-mid'])
 @pytest.mark.parametrize('saved', [False, True])
 def test_line_run_batching_preserves_gaps_steps_and_isolated_knots(monkeypatch, style, saved):
-    from trendsetter_axi.core import Canvas
+    from trendsetter_cli.core import Canvas
 
     ax = Figure().subplots()
     ax.plot([1, 2, 3, math.nan, 5, math.nan, 7, 8, 9],
