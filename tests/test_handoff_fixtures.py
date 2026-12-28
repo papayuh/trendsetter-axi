@@ -3,7 +3,7 @@ import numpy as np
 from matplotlib.figure import Figure
 import pytest
 
-from trendsetter_axi import render
+from trendsetter_cli import render
 
 
 @pytest.mark.parametrize('cols', [60, 80])

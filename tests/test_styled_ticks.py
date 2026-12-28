@@ -6,10 +6,10 @@ import pytest
 
 from examples.dashboard_demo import make_figures
 from examples.scatter_brush import make_figure
-from trendsetter_axi import render_styled
-from trendsetter_axi.cells import SGR
-from trendsetter_axi.dashboards import Dashboard
-from trendsetter_axi.viewer import Projection, make_viewer
+from trendsetter_cli import render_styled
+from trendsetter_cli.cells import SGR
+from trendsetter_cli.dashboards import Dashboard
+from trendsetter_cli.viewer import Projection, make_viewer
 
 
 def axis(limits=(0, 100), ticks=range(0, 101, 20)):

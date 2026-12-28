@@ -19,7 +19,7 @@ from matplotlib.font_manager import FontProperties, findfont
 from PIL import Image, ImageDraw, ImageFont
 
 from examples.gallery import CHARTS
-from trendsetter_axi import render_figure
+from trendsetter_cli import render_figure
 
 IDS = ("01_mpl_line", "04_mpl_bar", "10_mpl_imshow")
 DOCS = Path(__file__).resolve().parents[1] / "docs"

@@ -122,7 +122,7 @@ def test_resume_reserves_interruption_and_preserves_auth(monkeypatch, tmp_path):
 def test_query_cli_no_shell_or_other_record(monkeypatch, tmp_path):
     monkeypatch.setattr(s, "DATA", tmp_path)
     def fake(cmd, **kwargs):
-        assert cmd[:3] == [sys.executable, "-m", "trendsetter_axi.queries"]
+        assert cmd[:3] == [sys.executable, "-m", "trendsetter_cli.queries"]
         assert cmd[3] == str((tmp_path / "record.json").resolve())
         assert cmd[4:] == ["first_x_where", '"m0"', '"y > 0; $(false)"']
         assert not kwargs.get("shell")

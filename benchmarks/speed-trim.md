@@ -2,7 +2,7 @@
 
 ## Summary
 
-- Skip discarded drawing only on the conservative `_layout` fast path, shared by the initial layout and shortening retry. Its exact-type allow-list and compatibility invariant live in [`mpl.py`](../src/trendsetter_axi/mpl.py).
+- Skip discarded drawing only on the conservative `_layout` fast path, shared by the initial layout and shortening retry. Its exact-type allow-list and compatibility invariant live in [`mpl.py`](../src/trendsetter_cli/mpl.py).
 - Clone the artist graph with matplotlib's pickle protocol rather than Python's recursive deepcopy. Keep the existing plotnine-aware deepcopy fallback for local functions and custom objects that reject serialization.
 - Preserve the baseline's pre-copy tick materialization: otherwise each disposable clone constructs the initial Tick artists again in `prepare`.
 - No new dependencies, public API/import-surface changes, cross-call result caches, renderer rewrite, or feature removal.
@@ -24,7 +24,7 @@ Warm structured gallery medians, **seven samples per chart**, 80 columns, import
 
 The compatibility fix gives up the skipped preliminary draw for five of these six charts. Most fixed medians show no speed gain over base in this run; even the allow-listed line was slower. Do not claim the original speedups for the revised code. Pickle copying remains enabled.
 
-The attempted seven-sample alternating cold-figure/warm-structured/warm-text benchmark did not produce a report: `startup_routes.py` requires installed distribution metadata and ended with `PackageNotFoundError: No package metadata was found for trendsetter-axi`. No dependencies were installed. Revised cold/route medians are unavailable; the numbers below remain historical, not current evidence. Raw focused observations are in `.scratch/review-observations.json` in the review worktree.
+The attempted seven-sample alternating cold-figure/warm-structured/warm-text benchmark did not produce a report: `startup_routes.py` requires installed distribution metadata and ended with `PackageNotFoundError: No package metadata was found for trendsetter-cli`. No dependencies were installed. Revised cold/route medians are unavailable; the numbers below remain historical, not current evidence. Raw focused observations are in `.scratch/review-observations.json` in the review worktree.
 
 ## Before / after medians (original optimization, before compatibility fix)
 
@@ -90,7 +90,7 @@ The following full-matrix and full-suite results predate the compatibility fix; 
 
 ## Reproduce
 
-Use an installed source development environment ([setup](../README.md#development)), with the gallery dependencies and SVG exporters available. `startup_routes.py` also requires installed `trendsetter-axi` distribution metadata; `PYTHONPATH` alone is insufficient.
+Use an installed source development environment ([setup](../README.md#development)), with the gallery dependencies and SVG exporters available. `startup_routes.py` also requires installed `trendsetter-cli` distribution metadata; `PYTHONPATH` alone is insufficient.
 
 ```sh
 mkdir -p .scratch/speed-base

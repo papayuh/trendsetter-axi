@@ -21,12 +21,12 @@ def probe(code):
     ("from matplotlib.figure import Figure; a.render(Figure())", True, True),
 ])
 def test_import_boundaries_in_fresh_process(route, numpy, matplotlib):
-    modules = probe('import sys, json; import trendsetter_axi as a; ' + route +
+    modules = probe('import sys, json; import trendsetter_cli as a; ' + route +
                     '; print(json.dumps(sorted(set(m.split(".")[0] for m in sys.modules))))')
     assert ('numpy' in modules) == numpy
     assert ('matplotlib' in modules) == matplotlib
     if not matplotlib:
-        assert 'trendsetter_axi.mpl' not in probe('import sys, json; import trendsetter_axi; print(json.dumps(list(sys.modules)))')
+        assert 'trendsetter_cli.mpl' not in probe('import sys, json; import trendsetter_cli; print(json.dumps(list(sys.modules)))')
 
 
 def test_public_outputs_match_eager_imports_in_fresh_processes():

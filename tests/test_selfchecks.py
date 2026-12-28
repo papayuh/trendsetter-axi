@@ -3,7 +3,7 @@ import numpy as np
 
 from matplotlib.container import BarContainer
 
-from trendsetter_axi.mpl import render
+from trendsetter_cli.mpl import render
 
 
 def bars_without_ink(fig, text, cols=80):
@@ -130,7 +130,7 @@ def test_mpl_selfchecks():
         ax.fill_between(xs, i, i + np.exp(-(xs - 5) ** 2 / (1 + 40 * (i == 2))) * .8, color="C0", alpha=1, zorder=6 - i); ax.text(xs[-1], i + .1, f"n={i} med=1.23", ha="right", va="bottom")
     ax.set_yticks(range(6)); ax.set_yticklabels([str(2000 + i) for i in range(6)]); f.tight_layout()
     t, m = render(f, 80, color=True); rg = m["ridge_rgb"]; assert len(rg) == 6 and all(a != b for a, b in zip(rg, rg[1:])), "ridgeline: adjacent same-colour ridges need different fill colours"
-    assert abs(__import__("trendsetter_axi.core", fromlist=["lum"]).lum(rg[0]) - __import__("trendsetter_axi.core", fromlist=["lum"]).lum(rg[1])) >= .15, "ridgeline: alternate shade too close"
+    assert abs(__import__("trendsetter_cli.core", fromlist=["lum"]).lum(rg[0]) - __import__("trendsetter_cli.core", fromlist=["lum"]).lum(rg[1])) >= .15, "ridgeline: alternate shade too close"
     assert "▓" in render(f, 80)[0], "ridgeline: plain mode alternates █/▓"
     f = Figure(figsize=(8, 8)); ax = f.subplots()   # a left-anchored note can't use the right gutter: over a full-row body it slides and carries its row label
     for i in range(6):
@@ -197,13 +197,13 @@ def test_mpl_selfchecks():
     rr = [i for i, r in enumerate(rows) if "───" in r and "└" not in r][::-1]; assert len(rr) == 4, ("violin: one median rule per group", rr)
     for i, m in zip(rr, mu): assert abs(v0 - (i - i0) * pr - m) <= .5 * pr + 1e-9, ("violin: median rule > 0.5 row from its value", i, m)
     # a horizontal rule at y lands in the row whose centre is nearest y (within half a row), for violin medians and axhline alike
-    from trendsetter_axi.core import Canvas as _C
+    from trendsetter_cli.core import Canvas as _C
     for y in np.linspace(20, 160, 23):   # a reference rule on row 0 anchors the blank-row trim
         cv = _C(560, 168, 80); cv.stroke([np.array([[100., 1.], [300., 1.]]), ], (.1, .1, .8), rule=True); cv.stroke([np.array([[100., y], [300., y]])], (.8, .1, .1), rule=True)
         rr = [i for i, l in enumerate(cv.render().split("\n")) if "───" in l]
         assert abs((rr[-1] + .5) * cv.ch - y) <= cv.ch / 2 + 1e-6, ("rule row off", y, rr)
     # line: steep runs take both dot columns of the cell (no stray single-dot fragments)
-    from trendsetter_axi.core import Canvas
+    from trendsetter_cli.core import Canvas
     rc = Canvas(560, 168, 80)._line_dots(np.array([[10., 0.], [14., 100.]]), None)
     assert all({0, 1} <= {c % 2 for c in rc[rc[:, 0] == r, 1]} for r in np.unique(rc[:, 0])), "line: steep stroke is two dots wide"
 

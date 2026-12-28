@@ -13,7 +13,7 @@ import random
 
 from matplotlib.figure import Figure
 
-from trendsetter_axi import from_figure, interact, render_styled
+from trendsetter_cli import from_figure, interact, render_styled
 
 
 def make_figure():

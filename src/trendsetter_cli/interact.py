@@ -1,4 +1,4 @@
-"""CLI: python -m trendsetter_axi.interact record.json."""
+"""CLI: python -m trendsetter_cli.interact record.json."""
 from .viewer import main
 
 if __name__ == "__main__":

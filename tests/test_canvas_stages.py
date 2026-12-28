@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-from trendsetter_axi.cells import SGR
-from trendsetter_axi.core import Canvas
+from trendsetter_cli.cells import SGR
+from trendsetter_cli.core import Canvas
 
 
 def canvas():

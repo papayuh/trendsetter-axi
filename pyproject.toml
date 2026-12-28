@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "trendsetter-axi"
+name = "trendsetter-cli"
 version = "0.1.0"
 description = "Terminal charts: render matplotlib figures and SVG as unicode text"
 readme = "PYTHON.md"
@@ -28,17 +28,17 @@ classifiers = [
 dependencies = ["numpy>=1.23.0", "matplotlib>=3.10.0", "wcwidth>=0.2.13"]
 
 [project.urls]
-Homepage = "https://github.com/papayuh/trendsetter-axi"
-Source = "https://github.com/papayuh/trendsetter-axi"
-Issues = "https://github.com/papayuh/trendsetter-axi/issues"
-Changelog = "https://github.com/papayuh/trendsetter-axi/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/papayuh/trendsetter-cli"
+Source = "https://github.com/papayuh/trendsetter-cli"
+Issues = "https://github.com/papayuh/trendsetter-cli/issues"
+Changelog = "https://github.com/papayuh/trendsetter-cli/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 gallery = ["pandas", "seaborn", "plotly", "altair", "plotnine"]
 dev = ["pytest", "pandas"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/trendsetter_axi"]
+packages = ["src/trendsetter_cli"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

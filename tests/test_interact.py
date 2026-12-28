@@ -10,11 +10,11 @@ import sys
 from matplotlib.figure import Figure
 import pytest
 
-from trendsetter_axi import from_figure, render, render_styled
-from trendsetter_axi.cells import SGR, width
-from trendsetter_axi import viewer as impl
-from trendsetter_axi.styled import Screen
-from trendsetter_axi.viewer import InputParser, Point, Projection, Viewer, make_viewer, stats
+from trendsetter_cli import from_figure, render, render_styled
+from trendsetter_cli.cells import SGR, width
+from trendsetter_cli import viewer as impl
+from trendsetter_cli.styled import Screen
+from trendsetter_cli.viewer import InputParser, Point, Projection, Viewer, make_viewer, stats
 
 
 def scatter():
@@ -328,9 +328,9 @@ def test_non_tty_fails_before_terminal_handling():
 def test_cli_help_and_non_tty_error(tmp_path):
     path = tmp_path / 'chart.json'
     path.write_text(json.dumps(from_figure(scatter())))
-    help_result = subprocess.run([sys.executable, '-m', 'trendsetter_axi.interact', '--help'], capture_output=True, text=True)
+    help_result = subprocess.run([sys.executable, '-m', 'trendsetter_cli.interact', '--help'], capture_output=True, text=True)
     assert help_result.returncode == 0 and 'saved' in help_result.stdout
-    result = subprocess.run([sys.executable, '-m', 'trendsetter_axi.interact', str(path)], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, '-m', 'trendsetter_cli.interact', str(path)], capture_output=True, text=True)
     assert result.returncode == 1 and 'TTY' in result.stderr
     assert '\x1b' not in result.stdout
 

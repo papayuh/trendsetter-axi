@@ -1,13 +1,13 @@
-# trendsetter-axi
+# trendsetter-cli
 
-Terminal charts. trendsetter-axi renders matplotlib figures and SVG as unicode text (braille lines, block bars, shaded heatmaps) that fits a fixed number of columns. Formerly prototyped as "termchart".
+Terminal charts. trendsetter-cli renders matplotlib figures and SVG as unicode text (braille lines, block bars, shaded heatmaps) that fits a fixed number of columns. Formerly prototyped as "termchart".
 
 ## Why
 
-More analysis now happens in a terminal, next to an agent, with no IDE or notebook open. trendsetter-axi takes the matplotlib code you already have and makes one render serve both readers: a chart the person can read where they work, and a compact account of the same figure that an agent can check.
+More analysis now happens in a terminal, next to an agent, with no IDE or notebook open. trendsetter-cli takes the matplotlib code you already have and makes one render serve both readers: a chart the person can read where they work, and a compact account of the same figure that an agent can check.
 
 ```python
-from trendsetter_axi import render
+from trendsetter_cli import render
 
 r = render(fig, cols=80, strict=True)   # your existing figure; see the strict-mode contract below
 print(r.text)                           # for the person: every line fits 80 cells
@@ -66,20 +66,20 @@ version bounds). CI tests Python 3.10, 3.12 and 3.14 with the latest compatible
 dependencies, plus Python 3.10 with those exact Matplotlib/NumPy floors. Newer
 Python versions need newer NumPy releases; the installer selects compatible wheels.
 
-The project is not currently published on PyPI (`trendsetter-axi` returns 404).
+The project is not currently published on PyPI (`trendsetter-cli` returns 404).
 Install directly from GitHub in a virtual environment:
 
 ```sh
 uv venv .venv
 source .venv/bin/activate
-uv pip install git+https://github.com/papayuh/trendsetter-axi
+uv pip install git+https://github.com/papayuh/trendsetter-cli
 ```
 
 For an editable source checkout (in an active virtual environment):
 
 ```
-git clone https://github.com/papayuh/trendsetter-axi
-cd trendsetter-axi
+git clone https://github.com/papayuh/trendsetter-cli
+cd trendsetter-cli
 uv pip install -e .
 ```
 
@@ -87,7 +87,7 @@ uv pip install -e .
 
 ```python
 import matplotlib.pyplot as plt
-from trendsetter_axi import render_figure
+from trendsetter_cli import render_figure
 
 fig, ax = plt.subplots()
 ax.plot([1, 2, 3, 4, 5], [2, 4, 3, 5, 7])
@@ -100,7 +100,7 @@ print(render_figure(fig, cols=80))
 
 `render_figure(fig, cols=80, color=False)` and `render_svg(svg_text, cols=80, color=False)` are text-only shortcuts for `render(source, cols=80, color=False).text`: the same chart, without building the report. Both functions take `color=True` for 24-bit ANSI colour. Colour never changes the cell width.
 
-For matplotlib figures, dense black and grey data lines use the same batched dot sampler as coloured lines; short neutral rules keep their box-drawing glyphs. The batching threshold is documented in `Canvas.stroke()` in [`core.py`](src/trendsetter_axi/core.py); it applies only to strokes tagged as data, not unclassified SVG geometry.
+For matplotlib figures, dense black and grey data lines use the same batched dot sampler as coloured lines; short neutral rules keep their box-drawing glyphs. The batching threshold is documented in `Canvas.stroke()` in [`core.py`](src/trendsetter_cli/core.py); it applies only to strokes tagged as data, not unclassified SVG geometry.
 
 ### Experimental chart records and queries
 
@@ -111,7 +111,7 @@ rounded summary strings. This API and record schema are **experimental**. Existi
 
 ```python
 import json
-from trendsetter_axi import from_figure, query
+from trendsetter_cli import from_figure, query
 
 record = from_figure(fig)  # matplotlib Figure, including seaborn/pandas figures
 print(query(record, "value_at", "m0", 3))  # record-local id; unique mark names also work
@@ -197,11 +197,11 @@ Saved records need no NumPy or matplotlib imports to query. The stdlib-only quer
 module also provides a CLI; arguments are JSON values or bare strings:
 
 ```sh
-python -m trendsetter_axi.queries record.json value_at m0 3
-python -m trendsetter_axi.queries record.json first_x_where '80% interval' 'width >= 24'
-python -m trendsetter_axi.queries record.json check '["value_at","m0",3,"==",3]'
-python -m trendsetter_axi.queries record.json diff newer-record.json
-python -m trendsetter_axi.queries record.json facts
+python -m trendsetter_cli.queries record.json value_at m0 3
+python -m trendsetter_cli.queries record.json first_x_where '80% interval' 'width >= 24'
+python -m trendsetter_cli.queries record.json check '["value_at","m0",3,"==",3]'
+python -m trendsetter_cli.queries record.json diff newer-record.json
+python -m trendsetter_cli.queries record.json facts
 ```
 
 Follow-ups, not part of this surface: summary text from the record, other
@@ -217,7 +217,7 @@ oracles, gallery byte identity and the import boundary.
 ### Bounded displays and preferences
 
 ```python
-from trendsetter_axi import render_compact, render_ranking
+from trendsetter_cli import render_compact, render_ranking
 
 small = render_compact(fig, cols=40, max_rows=8)  # single horizontal bar series
 print(small.text)
@@ -233,7 +233,7 @@ Both bounded functions return `CompactResult`, retaining `text`, `dimensions`, `
 `render_compact` converts only a single zero-based horizontal bar series on one visible linear axes, without other data marks or extra figure context. Conversion requires a standard numeric x formatter, no y formatter offset and unlabelled minor ticks. Legends, side titles, category-axis labels, child axes, custom x formatters, missing widths or control characters in labels/headings use the complete-render/bounded-explanation fallback instead. It does not flatten multi-series/stacked charts into a ranking. Run `python examples/compact_demo.py` for the ten-team before/after and saved plain-text outputs in `.scratch/`.
 
 ```python
-from trendsetter_axi import DisplayPreferences, Scalar, Surface, present
+from trendsetter_cli import DisplayPreferences, Scalar, Surface, present
 
 surface = Surface(cols=60, rows=11)  # unknown/text-only host: no image route
 saved = DisplayPreferences(mode="image", ascii=True)  # loaded by your harness
@@ -254,7 +254,7 @@ Short guide: use a line or difference from a meaningful reference for evolution/
 `render(source, cols=80, *, color=False, strict=False, ascii=False, rows=None)` takes a figure or SVG source (`str` or `bytes`) and returns a `RenderResult` instead of a string. For text-only shortcuts with default drawing and height settings, see [Usage](#usage). `ascii=True` swaps braille, block and shade glyphs for ASCII ones in the same cells (`' - _ / \ |` for lines, `#` for bars, `. : = #` for heat levels, `o x ^ *` for series keys): coarser, and a fraction of the tokens a model spends on braille. `rows` must be `None` or a positive `int` (not `bool`); invalid values raise `ValueError`. It is the preferred height in lines, with a minimum of 8 (SVG input ignores the preference): heatmaps and bar charts take more rows so each data row or bar keeps a line, so a 20-bar `barh` at `rows=12` returns 45 lines. `cols` is the only hard output-size budget; SVG also has fixed [work and image-decode limits](#svg-limits).
 
 ```python
-from trendsetter_axi import render
+from trendsetter_cli import render
 
 fig, ax = plt.subplots()
 ax.plot([1, 2, 3, 4, 5], [2, 4, 3, 5, 7], label="demand")
@@ -340,14 +340,14 @@ The core package depends on numpy, matplotlib and wcwidth. The source-only examp
 uv pip install -e '.[gallery]'
 ```
 
-That installs pandas, seaborn, plotly, altair and plotnine. The gallery and its CSV are not included in the wheel; `trendsetter_axi.gallery` has been removed. In a source checkout, use `from examples.gallery import CHARTS` or run the demo below.
+That installs pandas, seaborn, plotly, altair and plotnine. The gallery and its CSV are not included in the wheel; `trendsetter_cli.gallery` has been removed. In a source checkout, use `from examples.gallery import CHARTS` or run the demo below.
 
 Polars is optional and its columns can be passed directly to Matplotlib, without converting through pandas:
 
 ```python
 import polars as pl  # install separately if needed
 from matplotlib.figure import Figure
-from trendsetter_axi import render_figure
+from trendsetter_cli import render_figure
 
 frame = pl.DataFrame({"week": [1, 2, 3], "units": [10, 14, 12]})
 ax = Figure().subplots()
@@ -355,7 +355,7 @@ ax.plot(frame["week"], frame["units"])
 print(render_figure(ax.figure, cols=60))
 ```
 
-Importing `trendsetter_axi` itself now loads neither NumPy nor Matplotlib. Vector SVG rendering loads NumPy but not Matplotlib; embedded PNG decoding loads Matplotlib, as does figure rendering. The default install is unchanged. See [startup/compact measurements](benchmarks/first-three-changes.md).
+Importing `trendsetter_cli` itself now loads neither NumPy nor Matplotlib. Vector SVG rendering loads NumPy but not Matplotlib; embedded PNG decoding loads Matplotlib, as does figure rendering. The default install is unchanged. See [startup/compact measurements](benchmarks/first-three-changes.md).
 
 ## Examples
 
@@ -408,7 +408,7 @@ Ask your agent to build the figure and call these functions in your terminal:
 
 ```python
 from matplotlib.figure import Figure
-import trendsetter_axi as ts
+import trendsetter_cli as ts
 
 fig = Figure()
 ax = fig.subplots()
@@ -460,7 +460,7 @@ with open("record.json", "w") as f:
 ```
 
 ```sh
-python -m trendsetter_axi.interact record.json
+python -m trendsetter_cli.interact record.json
 ```
 
 Saved records retain exact centers and bar endpoints but not bar widths, axes
@@ -564,7 +564,7 @@ uv pip install -e '.[dev]' --python .venv/bin/python
 .venv/bin/python -m pytest
 ```
 
-The renderer regression fixtures live in `tests/test_selfchecks.py` and run with pytest (or alone with `python -m pytest tests/test_selfchecks.py`). The former `python -m trendsetter_axi.mpl --test` entry point has been removed.
+The renderer regression fixtures live in `tests/test_selfchecks.py` and run with pytest (or alone with `python -m pytest tests/test_selfchecks.py`). The former `python -m trendsetter_cli.mpl --test` entry point has been removed.
 
 Raster sampling clips each segment to the viewport first, caps samples at terminal resolution, and reduces redundant ink to occupied dots without bridging NaN gaps. See [render budgets and before/after profiling](benchmarks/README.md) for reproducible timings and work limits.
 

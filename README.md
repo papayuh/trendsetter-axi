@@ -12,7 +12,7 @@ One command. All three need npm. No Rust and no compiler.
 Claude Code:
 
 ```sh
-claude plugin install trend --marketplace papayuh/trendsetter-axi
+claude plugin install trend --marketplace papayuh/trendsetter-cli
 ```
 
 Pi:
@@ -56,5 +56,5 @@ numbers are a tool result, so they go to your model provider like the rest of th
 
 - [`trend/`](trend/README.md): the program, in Rust with no dependencies.
   `cargo build --release --manifest-path trend/Cargo.toml`
-- [`PYTHON.md`](PYTHON.md): `trendsetter-axi`, a Python library that draws matplotlib figures
+- [`PYTHON.md`](PYTHON.md): `trendsetter-cli`, a Python library that draws matplotlib figures
   and SVG as terminal text.

@@ -2,8 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from trendsetter_axi import DisplayPreferences as Prefs, Scalar, Surface, present, resolve_preferences
-from trendsetter_axi import compact
+from trendsetter_cli import DisplayPreferences as Prefs, Scalar, Surface, present, resolve_preferences
+from trendsetter_cli import compact
 
 
 def fail(*args, **kwargs):
