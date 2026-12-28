@@ -1,0 +1,9 @@
+job,started_at,completed_at,conclusion
+checkout,2026-12-21T14:02:10Z,2026-12-21T14:02:24Z,success
+lint,2026-12-21T14:02:25Z,2026-12-21T14:03:12Z,success
+unit-tests,2026-12-21T14:02:25Z,2026-12-21T14:06:17Z,success
+build-linux,2026-12-21T14:02:25Z,2026-12-21T14:05:18Z,success
+build-macos,2026-12-21T14:02:25Z,2026-12-21T14:09:11Z,success
+integration-tests,2026-12-21T14:05:20Z,2026-12-21T14:12:22Z,failure
+docker-image,2026-12-21T14:05:20Z,2026-12-21T14:07:15Z,success
+notify,2026-12-21T14:12:23Z,2026-12-21T14:12:27Z,success

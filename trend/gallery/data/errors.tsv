@@ -1,0 +1,9 @@
+message	count
+ConnectionResetError: upstream closed the socket before headers	1843
+TimeoutError: query exceeded 30000 ms on replica db-read-3	962
+KeyError: 'customer_id' missing in webhook payload from billing	517
+ValueError: cannot convert float NaN to integer in rollup job	288
+PermissionDenied: role reporting-ro lacks SELECT on invoices	164
+429 Too Many Requests from payments provider, retry budget spent	131
+OSError: [Errno 28] No space left on device /var/lib/worker	47
+AssertionError: ledger totals differ after reconciliation run	9

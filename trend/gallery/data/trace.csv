@@ -1,0 +1,9 @@
+span,start_ms,duration_ms
+GET /checkout,0,842
+auth.verify,4,31
+cart.load,38,122
+db.select cart,44,97
+inventory.check,165,208
+payment.authorize,378,391
+db.insert order,772,48
+render,822,19

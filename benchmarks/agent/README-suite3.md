@@ -76,7 +76,7 @@ batch's reservations exceed $20. All attempts count, including smoke and retries
 
 Stop on any error and retain the raw response. On subscription limits, resume
 only after reset; if the pause lasts or would last more than six hours, stop and
-report to firstmate. Do not switch model or auth. Record session elapsed wall
+report it. Do not switch model or auth. Record session elapsed wall
 seconds separately from parallel child wall seconds. An interrupted session's
 end time is unknown, not invented.
 

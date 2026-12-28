@@ -1,0 +1,8 @@
+endpoint,p50,p95,p99
+GET /search,178.1,535.1,821.2
+POST /orders,96.9,205.6,269.6
+GET /users,21.6,42.6,55.6
+POST /payments,315.1,893.4,1499.8
+GET /products,40.3,182.1,339.1
+GET /healthz,2.0,3.2,3.9
+POST /exports,926.0,4150.1,6776.0

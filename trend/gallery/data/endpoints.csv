@@ -1,0 +1,13 @@
+endpoint,p95_ms,requests
+GET /v1/users,84,73505
+GET /v1/users/{id},61,5312
+POST /v1/sessions,143,9869
+GET /v1/search,912,17943
+POST /v1/orders,388,81544
+GET /v1/orders/{id},107,57943
+GET /v1/products,96,44406
+PUT /v1/cart,74,44727
+POST /v1/payments,1240,25756
+GET /healthz,3,19306
+POST /v1/reports/export,2875,29312
+DELETE /v1/sessions,39,51567
