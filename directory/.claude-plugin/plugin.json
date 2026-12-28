@@ -1,0 +1,15 @@
+{
+  "name": "trend",
+  "version": "0.1.0",
+  "description": "Terminal charts from data files: a skill that teaches Claude to draw one clear chart with the trend command",
+  "author": {
+    "name": "papayuh"
+  },
+  "homepage": "https://github.com/papayuh/trendsetter-cli",
+  "repository": "https://github.com/papayuh/trendsetter-cli",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/papayuh/trendsetter-cli/blob/directory/directory/PRIVACY.md",
+  "supportUrl": "https://github.com/papayuh/trendsetter-cli/issues",
+  "keywords": ["charts", "terminal", "data", "csv", "visualization"],
+  "icon": "./.claude-plugin/icon.png"
+}
