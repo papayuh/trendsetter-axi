@@ -1,0 +1,9 @@
+endpoint,before_ms,after_ms
+GET /search,912,430
+POST /orders,388,402
+GET /users,84,79
+POST /payments,1240,1015
+GET /products,96,210
+PUT /cart,74,74
+DELETE /sessions,39,35
+GET /orders/{id},107,92

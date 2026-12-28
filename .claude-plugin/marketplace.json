@@ -1,0 +1,18 @@
+{
+  "name": "trendsetter",
+  "description": "Terminal charts for Claude Code, drawn by the trend binary",
+  "owner": {
+    "name": "papayuh"
+  },
+  "plugins": [
+    {
+      "name": "trend",
+      "source": {
+        "source": "npm",
+        "package": "trendsetter-charts",
+        "version": "0.1.0"
+      },
+      "description": "Terminal charts from data files: a chart tool drawn in colour under its call, and a skill for the trend command"
+    }
+  ]
+}

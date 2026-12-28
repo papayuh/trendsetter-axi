@@ -1,8 +1,9 @@
 name: Release
 
+# Publishes the Python package to PyPI. Run by hand only: a GitHub release made for
+# the `trend` npm packages must never start it.
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
 
 jobs:
   build:

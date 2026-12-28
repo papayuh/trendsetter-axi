@@ -1,0 +1,50 @@
+gas	line data/gas.csv -x date -y price,price_today --title "US gas price" --unit "$/gal"
+requests	line data/requests.csv --title "Requests per day"
+cpu	line data/cpu.jsonl -x timestamp -y cpu_percent --title "CPU on ip-10-0-3-17" --unit %
+stock	line data/stock.csv -x date -y close --title "Daily close" --unit $
+revenue	line data/revenue.tsv --title "Revenue and cost" --unit $
+temperature	line data/temperature.csv -x time -y temp_c --title "Temperature at KDWH" --unit °C
+latency	line data/latency.csv --title "API latency" --unit ms
+latency-log	line data/latency.csv --log --title "API latency, log scale" --unit ms
+users	line data/users.json -x year -y users --title "Users"
+users-log	line data/users.json -x year -y users --log --title "Users, log scale"
+regions-by	line data/regions.csv -x month -y sales --by region --title "Sales by region"
+regions-facet	line data/regions.csv -x month -y sales --facet region --title "Sales by region"
+one-point	line data/one_point.csv --title "Signups"
+flat	line data/flat.csv --title "Licensed seats"
+gdp	line data/gdp.csv --title "GDP" --unit $
+sensor	line data/sensor.csv -x elapsed_s -y current_a --title "Sensor current" --unit A
+endpoints	bar data/endpoints.csv -x endpoint -y p95_ms --title "p95 latency by endpoint" --unit ms
+languages	bar data/languages.json -x language -y share_pct --title "Language share" --unit %
+profit	bar data/profit.csv -x division -y profit --title "Profit by division" --unit $
+cities	bar data/cities.csv -x city -y population --title "City population"
+errors	bar data/errors.tsv -x message -y count --title "Errors in the last 24 h"
+response	hist data/response_ms.jsonl -y response_ms --title "Response time" --unit ms
+scores	hist data/scores.csv -y score --title "Exam scores"
+commute	hist data/commute.csv -y minutes --title "Commute time" --unit min
+cars	scatter data/cars.csv -x weight_kg -y mpg --title "Weight and fuel economy"
+cars-origin	scatter data/cars.csv -x weight_kg -y mpg --by origin --title "Weight and fuel economy"
+ads	scatter data/ads.csv -x spend -y revenue --title "Ad spend and revenue" --unit $
+clusters	scatter data/clusters.csv -x x -y y --title "Two clusters"
+commits	heat data/commits.csv -x hour -y weekday -z commits --title "Commits by hour"
+corr	heat data/corr.csv -x a -y b -z r --title "Correlation"
+climate	heat data/climate.csv -x month -y city -z temp_c --title "Monthly temperature" --unit °C
+metrics	spark data/metrics.csv --title "Last hour"
+auto	data/temperature.csv
+gas-fine	line data/gas.csv -x date -y price,price_today --fine --title "US gas price, fine marks" --unit "$/gal"
+regions-free	line data/regions.csv -x month -y sales --facet region --free --title "Sales by region, own scales"
+regions-spark	spark data/regions.csv -x month -y sales --by region --title "Sales by region"
+cpu-one	spark data/cpu.jsonl -y cpu_percent
+budget	bar data/budget.csv -x team -y actual,budget --title "Spend against budget" --unit $
+deploy	bar data/deploy.csv -x endpoint -y before_ms,after_ms --title "p95 before and after the deploy" --unit ms
+ranks	change data/ranks.csv --title "Language ranking"
+percentiles	range data/percentiles.csv --title "Latency by endpoint" --unit ms
+plots	range data/plots.csv --title "Yield by variety" --unit kg
+ci	timeline data/ci.csv --title "CI run 4182"
+trace	timeline data/trace.csv --title "GET /checkout, one request"
+cron	timeline data/cron.csv --title "Cron, Dec 20"
+tests	checks data/tests.csv --title "Test results, main"
+pnl	bar data/pnl.csv --title "Profit by month" --unit $
+cache	bar data/cache.csv -x size_mb --title "Hit rate by cache size" --unit %
+cache-split	hist data/req.jsonl -y ms --by cache --title "Response time by cache result" --unit ms
+cloud	line data/cloud.csv -x month -y usd --by service --overlay --title "Cloud cost by service" --unit $

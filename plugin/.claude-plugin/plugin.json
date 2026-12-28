@@ -1,0 +1,36 @@
+{
+  "name": "trend",
+  "version": "0.1.0",
+  "description": "Terminal charts from data files: a chart tool drawn in colour under its call, and a skill for the trend command",
+  "author": {
+    "name": "papayuh"
+  },
+  "homepage": "https://github.com/papayuh/trendsetter-axi",
+  "repository": "https://github.com/papayuh/trendsetter-axi",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": []
+  },
+  "userConfig": {
+    "bin": {
+      "type": "string",
+      "title": "trend binary",
+      "description": "Path of the trend binary, if it is not on PATH",
+      "default": "trend"
+    },
+    "theme": {
+      "type": "string",
+      "title": "terminal background",
+      "description": "ember (warm dark), ink (quiet dark greys) or paper (light); dark and light also work",
+      "default": "ember"
+    },
+    "easel": {
+      "type": "boolean",
+      "title": "draw Easel's charts",
+      "description": "Draw Easel's one-series lines, columns and bars with trend. Easel still runs and answers Claude.",
+      "default": true
+    }
+  },
+  "types": "./types.d.ts"
+}

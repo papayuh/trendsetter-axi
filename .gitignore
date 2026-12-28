@@ -7,3 +7,6 @@ dist/
 .pytest_cache/
 .scratch/
 benchmarks/agent/out/
+target/
+plugin/tsconfig.json
+plugin/.claude-plugin/types/

@@ -1,0 +1,26 @@
+[package]
+name = "trend"
+version = "0.1.0"
+edition = "2021"
+description = "Draw a chart from a data file as terminal text"
+license = "MIT"
+
+[lib]
+name = "trend"
+path = "src/lib.rs"
+
+[[bin]]
+name = "trend"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# A workspace of its own, so a parent manifest can never absorb it.
+[workspace]

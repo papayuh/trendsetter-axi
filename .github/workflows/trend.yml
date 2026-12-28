@@ -1,0 +1,76 @@
+name: trend packages
+
+# Builds `trend` for every platform and packs the npm packages as artifacts.
+# It publishes nothing.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['trend/**', 'pi/**', 'plugin/**', 'packaging/**', '.github/workflows/trend.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15 }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04, qemu: qemu-aarch64-static }
+          - { target: armv7-unknown-linux-musleabihf, os: ubuntu-24.04, qemu: qemu-arm-static }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        env:
+          # the oldest macOS the Mac programs run on; other targets ignore it
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          # no path of the build machine in the program
+          flags="--remap-path-prefix=$GITHUB_WORKSPACE=. --remap-path-prefix=$HOME=~"
+          case "${{ matrix.target }}" in
+            *linux*) flags="$flags -C linker=rust-lld" ;;
+            *windows*) flags="$flags -C target-feature=+crt-static" ;;
+          esac
+          RUSTFLAGS="$flags" cargo build --release --locked --manifest-path trend/Cargo.toml --target ${{ matrix.target }}
+      - name: Draw a chart with it
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.qemu }}" ]; then sudo apt-get update && sudo apt-get install -y qemu-user-static; fi
+          printf 'month,revenue\n2026-01,120\n2026-02,135\n2026-03,160\n' > data.csv
+          ${{ matrix.qemu }} trend/target/${{ matrix.target }}/release/trend line data.csv -x month -y revenue -w 60
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            trend/target/${{ matrix.target }}/release/trend
+            trend/target/${{ matrix.target }}/release/trend.exe
+
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          path: built
+      - run: node packaging/pack.mjs built out
+      - name: Install the program package as a person would
+        run: |
+          npm install -g --prefix "$RUNNER_TEMP/npm" ./out/trendsetter-cli-linux-x64-*.tgz
+          test -x "$RUNNER_TEMP/npm/lib/node_modules/trendsetter-cli-linux-x64/bin/trend"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-packages
+          path: |
+            out/*.tgz
+            out/publish-order.txt
