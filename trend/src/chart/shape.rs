@@ -386,13 +386,6 @@ pub(super) fn top_share(sorted: &[f64]) -> Option<String> {
     ))
 }
 
-/// Two clusters of values with a deep valley between them.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Clusters {
-    pub low: (usize, f64),
-    pub high: (usize, f64),
-}
-
 /// Each cluster holds at least this part of the values. A little over 15%:
 /// the long low tail of a class's scores holds 17% and is no second class.
 const CLUSTER: f64 = 0.18;
@@ -409,19 +402,19 @@ pub(super) fn heaped(sorted: &[f64]) -> bool {
 
 /// Two humps in the smoothed density of the values, found from the values
 /// alone so that no choice of bins makes or hides them.
-pub(super) fn clusters(sorted: &[f64], step: Option<f64>) -> Option<Clusters> {
+pub(super) fn clusters(sorted: &[f64], step: Option<f64>) -> bool {
     valley(sorted, step, CLUSTER, DEEP)
 }
 
 /// The deepest valley of the smoothed density with `share` of the values on
 /// each side and at most `deep` of the lower peak in it.
-pub(super) fn valley(sorted: &[f64], step: Option<f64>, share: f64, deep: f64) -> Option<Clusters> {
+pub(super) fn valley(sorted: &[f64], step: Option<f64>, share: f64, deep: f64) -> bool {
     let n = sorted.len();
     if n < 40 {
-        return None;
+        return false;
     }
     if heaped(sorted) {
-        return None;
+        return false;
     }
     let (low, high) = (percentile(sorted, 0.005), percentile(sorted, 0.995));
     let kept: Vec<f64> = sorted.iter().copied().filter(|&v| v >= low && v <= high).collect();
@@ -432,17 +425,17 @@ pub(super) fn valley(sorted: &[f64], step: Option<f64>, share: f64, deep: f64) -
     // Values on a grid are not humps of their own.
     let width = (0.7 * spread * (n as f64).powf(-0.2)).max(0.8 * step.unwrap_or(0.0));
     if !(width.is_finite() && width > 0.0) {
-        return None;
+        return false;
     }
     let from = low - 2.0 * width;
     let cells = ((high + 2.0 * width - from) / (width / 5.0)).ceil();
     if !(cells.is_finite() && cells >= 3.0) {
-        return None;
+        return false;
     }
     let cells = (cells as usize).min(4000);
     let dx = (high + 2.0 * width - from) / cells as f64;
     if dx > width {
-        return None;
+        return false;
     }
     let mut held = vec![0f64; cells + 1];
     for &v in &kept {
@@ -463,52 +456,19 @@ pub(super) fn valley(sorted: &[f64], step: Option<f64>, share: f64, deep: f64) -
         right[i] = right[i].max(right[i + 1]);
     }
     let mut left = 0f64;
-    let mut best: Option<(f64, usize)> = None;
     for i in 0..=cells {
         left = left.max(density[i]);
         let lower = left.min(right[i]);
         let depth = density[i] / lower;
-        if !(lower > 0.0 && depth <= deep) || best.is_some_and(|b| depth >= b.0) {
+        if !(lower > 0.0 && depth <= deep) {
             continue;
         }
         let below = sorted.partition_point(|&v| v < from + i as f64 * dx);
         if below as f64 >= share * n as f64 && (n - below) as f64 >= share * n as f64 {
-            best = Some((depth, below));
+            return true;
         }
     }
-    let below = best?.1;
-    Some(Clusters {
-        low: (below, percentile(&sorted[..below], 0.5)),
-        high: (n - below, percentile(&sorted[below..], 0.5)),
-    })
-}
-
-impl Clusters {
-    /// `two groups: 212 values around 2.0 and 428 around 4.5`. The centres
-    /// have the decimals that tell them apart, at most one more than the data.
-    pub fn sentence(&self, decimals: usize, unit: Option<Unit>, word: Option<&str>) -> String {
-        let apart = (self.high.1 - self.low.1) / 20.0;
-        let places = if apart > 0.0 {
-            (-apart.log10().floor()).max(0.0) as usize
-        } else {
-            0
-        };
-        let places = places.min(decimals + 1);
-        let centre = |v: f64| {
-            let text = format!("{v:.places$}");
-            let (sign, digits) = text.strip_prefix('-').map_or(("", &text[..]), |d| ("-", d));
-            let text = format!("{sign}{}", group_thousands(digits));
-            let text = unit.map_or(text.clone(), |u| u.apply(&text));
-            word.map_or(text.clone(), |w| format!("{text} {w}"))
-        };
-        format!(
-            "two groups: {} values around {} and {} around {}",
-            count_text(self.low.0),
-            centre(self.low.1),
-            count_text(self.high.0),
-            centre(self.high.1)
-        )
-    }
+    false
 }
 
 /// Whether the bins as drawn show two groups: two peaks, at least `apart`

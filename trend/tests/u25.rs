@@ -28,7 +28,6 @@ fn unsupported_raw_no_gap_and_fine_flags_are_rejected() {
     for (args, csv, flag) in [
         (&["bar", "--raw"][..], bars, "--raw"),
         (&["hist", "-y", "a", "--raw"], ts, "--raw"),
-        (&["scatter", "-x", "a", "-y", "b", "--raw"], ts, "--raw"),
         (&["bar", "--no-gap"], bars, "--no-gap"),
         (&["hist", "-y", "a", "--no-gap"], ts, "--no-gap"),
         (&["bar", "--fine"], bars, "--fine"),
@@ -43,6 +42,7 @@ fn unsupported_raw_no_gap_and_fine_flags_are_rejected() {
 
     // Supported combinations still succeed.
     assert_eq!(run_csv(&["line", "--raw"], ts).0, 0);
+    assert_eq!(run_csv(&["scatter", "-x", "a", "-y", "b", "--raw"], ts).0, 0);
     assert_eq!(run_csv(&["line", "--no-gap"], ts).0, 0);
     assert_eq!(run_csv(&["line", "--fine"], ts).0, 0);
     assert_eq!(run_csv(&["scatter", "-x", "a", "-y", "b", "--fine"], ts).0, 0);

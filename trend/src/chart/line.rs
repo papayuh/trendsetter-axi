@@ -1,5 +1,7 @@
 //! The line chart: one or many series over a time, number or text x.
 
+use crate::chart::group::{self, GroupLabel};
+use crate::under::{self, Axes};
 use crate::time::Written;
 use std::collections::HashMap;
 
@@ -12,8 +14,10 @@ use super::goal;
 use super::{Better, End};
 use super::indexed;
 use super::smooth;
+use super::subject;
 use super::together;
 use super::lost;
+use super::{interval, reference};
 use super::bar::stat;
 use crate::canvas::{Canvas, Pixels, Resolution, Role};
 use crate::data::{Column, Kind, Table, Value};
@@ -41,6 +45,8 @@ pub struct LineSpec {
     pub auto_ys: bool,
 }
 
+/// The name of a column of row numbers made for a table without an x.
+pub(crate) const ROW_X: &str = "row";
 /// The most series on one plot unasked.
 const DEFAULT_TOP: usize = 8;
 /// The rows whose `x` was a date that would not read, as the table's note
@@ -71,6 +77,8 @@ const SHORT: usize = 12;
 const HUGE: f64 = 1e300;
 
 pub(super) struct Series {
+    /// No gap is joined over, however short.
+    pub(super) every_gap: bool,
     pub(super) name: String,
     /// Sorted by x; `None` breaks the line.
     pub(super) points: Vec<(f64, Option<f64>)>,
@@ -94,12 +102,20 @@ pub(super) struct Series {
     /// A series that jumps, among several: it still ends on its last value, the
     /// one its end label gives.
     pub(super) ends_own: bool,
+    /// Its stroke keeps to the rows of the plot, so that every piece joins.
+    pub(super) joined: bool,
     /// Points that are no rows: totals a race carries to where a row is
     /// missing.
     pub(super) carried: usize,
 }
 
 impl Series {
+    /// Whether its stroke on the rows goes through every value, not through one
+    /// for each column.
+    pub(super) fn through(&self) -> bool {
+        self.joined || !self.noisy
+    }
+
     pub(super) fn drawn(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.points.iter().filter_map(|&(x, y)| Some((x, y?)))
     }
@@ -145,12 +161,16 @@ pub(super) struct Data {
     /// What their values come to, `sum $12,580`, where such values add up.
     pub(super) left_sum: Option<String>,
     pub(super) rows_without_x: usize,
+    /// How many of the plotted rows have no group, in words.
+    pub(super) ungrouped: Option<String>,
     pub(super) not_positive: usize,
     pub(super) too_large: usize,
     /// The names of the rows, for the steps that the chart tells.
     pub(super) ids: Option<annotate::Ids>,
     /// The series are drawn as means of whole periods.
     pub(super) means: Option<calm::Means>,
+    /// How many odd days stand out of a line of weekly means.
+    odd: usize,
     /// The values of a series that is drawn as period means ([`smooth`]): faint
     /// dots behind it, and within its scales.
     faint: Vec<(f64, f64)>,
@@ -247,11 +267,11 @@ pub(super) fn gather(
     let mut groups: Vec<Vec<usize>> = Vec::new();
     if let Some(by) = spec.by {
         let by = &table.columns[by];
-        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut index: HashMap<GroupLabel, usize> = HashMap::new();
         for row in 0..table.row_count {
-            let key = by.label(row).unwrap_or_else(|| "(none)".to_string());
+            let key = GroupLabel::of(by, row);
             let i = *index.entry(key.clone()).or_insert_with(|| {
-                names.push((key, spec.ys[0]));
+                names.push((key.caption(by), spec.ys[0]));
                 groups.push(Vec::new());
                 names.len() - 1
             });
@@ -294,7 +314,7 @@ pub(super) fn gather(
         left_sum = spec
             .ys
             .iter()
-            .all(|&y| adds(&table.columns[y]))
+            .all(|&y| adds(&table.columns[y]) && !opts.group_means)
             .then(|| {
                 let left = (0..total_series).filter(|&i| !kept[i]);
                 left.flat_map(|i| groups[i].iter().map(move |&row| (i, row)))
@@ -310,6 +330,21 @@ pub(super) fn gather(
         let mut keep = kept.iter();
         groups.retain(|_| *keep.next().unwrap_or(&false));
     }
+
+    let ungrouped = spec.by.and_then(|by| {
+        let caption = group::missing(&table.columns[by]);
+        let kept = names.iter().any(|n| n.0 == caption);
+        let plotted: Vec<usize> = (0..table.row_count)
+            .filter(|&row| {
+                let x = xs[row].is_some() || x_column.kind == Kind::Text;
+                let y = y_of(spec.ys[0], row).filter(|&v| v.abs() <= HUGE && !(opts.log && v <= 0.0));
+                kept && x && y.is_some()
+            })
+            .collect();
+        group::missing_note(table, by, &plotted)
+    });
+    // Means stand for more rows than are counted here.
+    let ungrouped = ungrouped.filter(|_| !opts.group_means);
 
     // Text x: points are evenly spaced in row order, shared by --by series.
     if x_column.kind == Kind::Text {
@@ -363,6 +398,7 @@ pub(super) fn gather(
         let gap_spans = crate::stats::gap_spans(&points);
         let points = points.into_iter().map(|p| (p.0, p.1)).collect();
         series.push(Series {
+            every_gap: opts.every_gap,
             name,
             points,
             gaps,
@@ -372,6 +408,7 @@ pub(super) fn gather(
             crowd: 0,
             curve: false,
             ends_own: false,
+            joined: joined(opts),
             carried: 0,
         });
     }
@@ -415,6 +452,7 @@ pub(super) fn gather(
         lost,
         lost_row: false,
         means: None,
+        odd: 0,
         grouped: spec.by.is_some(),
         counts: spec.ys.iter().all(|&y| {
             table.columns[y].values.iter().all(|v| match v {
@@ -422,7 +460,8 @@ pub(super) fn gather(
                 _ => true,
             })
         }),
-        flows: opts.tallied || spec.ys.iter().all(|&y| flow(&table.columns[y].name)),
+        flows: !(opts.period_means || opts.group_means)
+            && (opts.tallied || spec.ys.iter().all(|&y| flow(&table.columns[y].name))),
         ids,
         log: opts.log,
         faint: Vec::new(),
@@ -442,6 +481,7 @@ pub(super) fn gather(
         left_sum,
         // Rows left out for a date that would not read are already told of.
         rows_without_x: rows_without_x.saturating_sub(bad_dates(table, spec.x)),
+        ungrouped,
         not_positive,
         too_large,
     })
@@ -697,6 +737,7 @@ pub(super) fn notes(
             plural(data.rows_without_x, "row", "rows")
         ));
     }
+    notes.extend(data.ungrouped.clone());
     if !data.left_out.is_empty() {
         let clean = |n: &String| n.replace(char::is_control, " ");
         let names: Vec<String> = data.left_out.iter().take(NAMED_LEFT).map(clean).collect();
@@ -889,9 +930,13 @@ fn headings(
     let names = match spec.by {
         Some(by) => format!(
             "{} by {}",
-            table.columns[spec.ys[0]].name, table.columns[by].name
+            super::words::for_people(&table.columns[spec.ys[0]].name, opts.unit.as_deref()),
+            super::words::for_people(&table.columns[by].name, None)
         ),
-        None => y_names.join(", "),
+        None => {
+            let said: Vec<String> = y_names.iter().map(|n| super::words::for_people(n, opts.unit.as_deref())).collect();
+            said.join(", ")
+        }
     };
     let title = opts.title.clone().unwrap_or(names);
     let mut parts = vec![x_range(data)];
@@ -899,6 +944,10 @@ fn headings(
     parts.extend(data.means.as_ref().map(|m| format!("mean of each {}", m.each)));
     if opts.log {
         parts.push("log scale".to_string());
+    }
+    // A column of row numbers that the file does not have.
+    if table.log_x == Some(spec.x) && table.columns[spec.x].name == ROW_X {
+        parts.push("x is the row number".to_string());
     }
     (title, parts.join(" · "))
 }
@@ -945,7 +994,7 @@ pub(super) fn short_x(axis: &Axis, range: (f64, f64), x: f64) -> String {
 }
 
 /// A value as the direct labels write it.
-fn value_text(v: f64, unit: Option<Unit>) -> String {
+pub(super) fn value_text(v: f64, unit: Option<Unit>) -> String {
     // Money under a thousand keeps its cents where it has any.
     let cents = matches!(unit, Some(Unit::Prefix(_))) && v.abs() < 1000.0 && v.fract() != 0.0;
     let s = match cents {
@@ -1397,10 +1446,50 @@ fn landing(data: &Data, target: f64, unit: Option<Unit>, opts: &Options) -> Opti
         before = points[first - 2].1;
     }
     let step = stretch[0].1 - before;
-    let size = value_text(step.abs(), unit);
+    // 83% to 60% is 23 points, not 23% less.
+    let size = match unit {
+        Some(Unit::Percent) => format!("{} points", value_text(step.abs(), None)),
+        _ => value_text(step.abs(), unit),
+    };
     let sign = if step < 0.0 { "-" } else { "+" };
     let around = (points[first.saturating_sub(2)].0, points[(first + 1).min(points.len() - 1)].0);
     Some(Landing { said, ahead, jump: (stretch[0].0, format!("{sign}{size}{word}, {jump}")), around })
+}
+
+/// The sentence of a [`landing`] with how far from the date asked about that is.
+fn beside_due(said: String, data: &Data, (target, unit): (f64, Option<Unit>), due: Option<f64>) -> String {
+    let (Some(due), Axis::Time { zone, .. }) = (due, &data.axis) else {
+        return said;
+    };
+    let points: Vec<(f64, f64)> = data.series[0].drawn().collect();
+    let Some(since) = last_step_back(&points, target > points[points.len() - 1].1) else {
+        return said;
+    };
+    let (Some(rate), Some(&(at, last))) = (goal::slope(&points[since..]), points.last()) else {
+        return said;
+    };
+    // Counted between the two dates that are said.
+    let day = |x: f64| smooth::key("day", zone, x);
+    let days = day(due) - day(at + (target - last) / rate);
+    let (Some(date), Some((lead, _))) = (goal::date_ahead(due, zone, false), said.rsplit_once(", in ")) else {
+        return said;
+    };
+    let date = date.split(',').next().unwrap_or(&date);
+    let count = |d: i64| if d == 1 { "1 day".to_string() } else { format!("{d} days") };
+    let said = match days {
+        0 => format!("{lead}, the day asked about"),
+        d if d > 0 => format!("{lead}, {} before {date}", count(d)),
+        d => format!("{lead}, {} after {date}", count(-d)),
+    };
+    // The date is the answer: where its rate does not fit beside it, the level
+    // now stands in for it, or nothing does.
+    match (said.chars().count() > super::HEADLINE, said.find("it reaches ")) {
+        (true, Some(lands)) => {
+            let now = format!("at {} on {}, {}", value_text(last, unit), short_x(&data.axis, data.ends(), at), &said[lands..]);
+            if now.chars().count() <= super::HEADLINE { now } else { said[lands..].to_string() }
+        }
+        _ => said,
+    }
 }
 
 /// Where a run since a step will come to: the sentence, the continuations, and
@@ -1412,8 +1501,37 @@ struct Landing {
     around: (f64, f64),
 }
 
+/// The place of the first value after the last sudden step away from a goal
+/// that lies `up` or down: a disk cleared out, a tank refilled.
+fn last_step_back(points: &[(f64, f64)], up: bool) -> Option<usize> {
+    let mut steps: Vec<f64> = points.windows(2).map(|w| (w[1].1 - w[0].1).abs()).collect();
+    if steps.len() < STRETCH {
+        return None;
+    }
+    steps.sort_by(f64::total_cmp);
+    let usual = steps[steps.len() / 2];
+    let way = if up { 1.0 } else { -1.0 };
+    let back = |w: &[(f64, f64)]| usual > 0.0 && (w[1].1 - w[0].1) * way < -JUMP * usual;
+    points.windows(2).rposition(back).map(|k| k + 1)
+}
+
 /// The row the present rate is counted from, and what that stretch is called.
-fn rate_from(points: &[(f64, f64)]) -> ((f64, f64), String) {
+/// Across a sudden step back there is no rate: it is counted from after it.
+fn rate_from(points: &[(f64, f64)], up: bool) -> ((f64, f64), String) {
+    let n = points.len();
+    let (from, over) = rate_window(points);
+    match last_step_back(points, up).filter(|&k| points[k].0 > from.0 && n - k >= RATE_ROWS.0) {
+        Some(k) => {
+            let days = ((points[n - 1].0 - points[k].0) / DAY_MS as f64).round();
+            let what = if up { "drop" } else { "refill" };
+            (points[k], format!("the {days} days since the {what}"))
+        }
+        None => (from, over),
+    }
+}
+
+/// [`rate_from`] by time and rows alone.
+fn rate_window(points: &[(f64, f64)]) -> ((f64, f64), String) {
     let n = points.len();
     let at = points[n - 1].0;
     let window = RATE_DAYS * DAY_MS as f64;
@@ -1438,7 +1556,7 @@ fn forecast(data: &Data, pace: Pace) -> Option<Pace> {
     let &(at, last) = points.last()?;
     let up = pace.target >= pace.start;
     let there = if up { last >= pace.target } else { last <= pace.target };
-    let (first, _) = rate_from(&points);
+    let (first, _) = rate_from(&points, up);
     let per_day = (last - first.1) / ((at - first.0) / DAY_MS as f64);
     let towards = per_day.is_finite() && per_day != 0.0 && (per_day > 0.0) == up;
     (towards && !there && at < pace.to).then(|| Pace {
@@ -1478,14 +1596,16 @@ fn due_said(data: &Data, pace: Pace, unit: Option<Unit>, opts: &Options) -> Stri
         let short = value(((target - last).abs() * 100.0).round() / 100.0);
         return format!("{said}: {due} has passed, {short}{word} short");
     }
-    let (first, over) = rate_from(&points);
+    let (first, over) = rate_from(&points, up);
     let days = (at - first.0) / DAY_MS as f64;
     if days <= 0.0 {
         return said;
     }
     let per_day = (last - first.1) / days;
     if per_day == 0.0 || (per_day > 0.0) != up {
-        return format!("{said}: over {over} it has not moved toward it");
+        // What stood there before is a fact; that it "did not move" is not.
+        let then = short_x(&data.axis, data.ends(), first.0);
+        return format!("{said}, no closer than {} {then} ({})", summary::on_day(&then), value(first.1));
     }
     // A rate to two figures, and a shortfall to a whole number: they are
     // carried on from a few rows.
@@ -1497,7 +1617,8 @@ fn due_said(data: &Data, pace: Pace, unit: Option<Unit>, opts: &Options) -> Stri
     let (from, begun) = points[0];
     let overall = (last - begun) / ((at - from) / DAY_MS as f64);
     let lands_overall = last + overall * (to - at) / DAY_MS as f64;
-    let apart = (lands - lands_overall).abs() > (target - last).abs() * RATES_APART;
+    let steady = last_step_back(&points, up).is_none();
+    let apart = steady && (lands - lands_overall).abs() > (target - last).abs() * RATES_APART;
     if apart && overall != 0.0 && (overall > 0.0) == up {
         let since = short_x(&data.axis, data.ends(), from);
         let short = |v: f64| amount(round((target - v).abs()));
@@ -1825,6 +1946,7 @@ fn by_periods(said: String, data: &Data, points: &[(f64, f64)], unit: Option<Uni
         percent,
         better: opts.better.map(|b| b == Better::Higher),
         counted: data.x_name.clone(),
+        means: opts.as_asked,
     };
     match smooth::between_periods(&data.axis, points, &words) {
         Some(change) => format!("{}{change}{}", &said[..from], &said[to + ends.len()..]),
@@ -1856,15 +1978,55 @@ fn judged_better(data: &Data, higher: bool, unit: Option<Unit>, opts: &Options) 
         percent: unit == Some(Unit::Percent),
         better: Some(higher),
         counted: data.x_name.clone(),
+        means: opts.as_asked,
     };
     Some(smooth::trend(&data.axis, &points, None, &words))
 }
 
-/// The series that `--lead` or `--better` puts first, moved there, so that it
-/// takes the first colour: the one that ends highest, or lowest. Of changes,
-/// the series the sentence names, in its order. Returns how many keep a colour
-/// of their own.
+/// Whether the falls of an index are told first: asked for by `--lead`, or, by
+/// the title and the changes themselves, what the question is about.
+fn falls_first(indexed: &indexed::Indexed, opts: &Options) -> bool {
+    if opts.lead.is_some() || opts.better.is_none() {
+        return opts.leading() == End::Lowest;
+    }
+    let title = opts.title.as_deref();
+    match subject::end(title, opts.better.unwrap_or(Better::Higher)) {
+        Some(end) => end == End::Lowest,
+        None => {
+            let ends: Vec<f64> = indexed.series.iter().map(|s| s.end).collect();
+            subject::mover(title, opts.better, &ends).is_some_and(|i| ends[i] < 0.0)
+        }
+    }
+}
+
+/// The series `--better` is about: the one the title names, the one at the end
+/// it asks for, else the one that moved most ([`subject`]).
+fn subject_of(data: &Data, opts: &Options) -> Option<usize> {
+    let title = opts.title.as_deref();
+    let names: Vec<&str> = data.series.iter().map(|s| s.name.as_str()).collect();
+    subject::named(title, &names).or_else(|| {
+        if subject::end(title, opts.better?).is_some() {
+            return None;
+        }
+        let moved: Vec<f64> = data
+            .series
+            .iter()
+            .map(|s| subject::moved(&s.drawn().map(|p| p.1).collect::<Vec<_>>(), s.noisy, opts.log))
+            .collect();
+        subject::mover(title, opts.better, &moved)
+    })
+}
+
+/// The series the question is about, moved first, so that it takes the first
+/// colour: with `--lead` the one that ends highest, or lowest, with `--better`
+/// alone [`subject_of`]. Of changes, the series the sentence names, in its
+/// order. Returns how many keep a colour of their own.
 fn lead(data: &mut Data, indexed: Option<&mut indexed::Indexed>, opts: &Options) -> Option<usize> {
+    if let Some(first) = &opts.again.first {
+        let i = data.series.iter().position(|s| s.name == *first)?;
+        data.series[..=i].rotate_right(1);
+        return Some(1);
+    }
     // Nothing to pick among one series; a run and the one before keep their order.
     if !opts.asked() || data.total_series < 2 || opts.versus {
         return None;
@@ -1872,7 +2034,7 @@ fn lead(data: &mut Data, indexed: Option<&mut indexed::Indexed>, opts: &Options)
     let highest = opts.leading() == End::Highest;
     if let Some(indexed) = indexed {
         let peaks = opts.lead == Some(End::Highest);
-        let named = indexed::named(indexed, !highest, peaks);
+        let named = indexed::named(indexed, falls_first(indexed, opts), peaks);
         if named.iter().any(|&i| i >= data.series.len()) || data.series.len() != indexed.series.len() {
             return None;
         }
@@ -1888,11 +2050,15 @@ fn lead(data: &mut Data, indexed: Option<&mut indexed::Indexed>, opts: &Options)
     }
     let end = |s: &Series| s.drawn().last().map(|p| p.1);
     let ends = data.series.iter().enumerate().filter_map(|(i, s)| Some((i, end(s)?)));
-    let found = match highest {
+    let found = || match highest {
         true => ends.max_by(|a, b| a.1.total_cmp(&b.1)),
         false => ends.min_by(|a, b| a.1.total_cmp(&b.1)),
     };
-    let (i, _) = found?;
+    let subject = match opts.lead {
+        None => subject_of(data, opts),
+        Some(_) => None,
+    };
+    let i = subject.or_else(|| Some(found()?.0))?;
     data.series[..=i].rotate_right(1);
     Some(1)
 }
@@ -1910,6 +2076,23 @@ fn led(
     if ends.len() != data.series.len() || data.means.is_some() || data.series.iter().any(|s| s.noisy) {
         return None;
     }
+    // A line the title names is the one asked about.
+    let asked_by_name = subject::named(opts.title.as_deref(), &data.series.iter().map(|s| s.name.as_str()).collect::<Vec<_>>()).is_some();
+    // Without --lead nobody asked for the end: it is told only where it is the
+    // story.
+    if opts.lead.is_none() && !asked_by_name {
+        let points: Vec<Vec<(f64, f64)>> = data.series.iter().map(|s| s.drawn().collect()).collect();
+        let long = |v: f64| value(v).replace('-', "−");
+        let x = |x: f64| short_x(&data.axis, data.ends(), x);
+        let fmt = Fmt { value: &long, x: &x, year: data.years() };
+        let told = summary::apart_told(&facts(data, &points), &|i| names[i].clone(), &fmt);
+        if told.is_some() {
+            return told;
+        }
+    }
+    if opts.lead.is_none() && subject_of(data, opts).is_some() {
+        return led_by_change(data, leader, &names, value, opts);
+    }
     let highest = opts.leading() == End::Highest;
     let other = match highest {
         true => (0..ends.len()).min_by(|&a, &b| ends[a].total_cmp(&ends[b])),
@@ -1920,6 +2103,47 @@ fn led(
     if let Some(other) = other.filter(|&o| ends[o] != ends[leader]) {
         said.push_str(&format!(", {} {second} at {}", names[other], value(ends[other])));
     }
+    Some(said)
+}
+
+/// The sentence of the line the question is about: from where to where it went
+/// and whether that is good; of two lines the other one after it.
+fn led_by_change(
+    data: &Data,
+    leader: usize,
+    names: &[String],
+    value: &dyn Fn(f64) -> String,
+    opts: &Options,
+) -> Option<String> {
+    let ends = |i: usize| Some((data.series[i].drawn().next()?.1, data.series[i].drawn().last()?.1));
+    let (from, to) = ends(leader)?;
+    let shown = |v: f64| value(v).replace('-', "−");
+    let name = &names[leader];
+    let others: Vec<(usize, f64, f64)> =
+        (0..data.series.len()).filter(|&i| i != leader).filter_map(|i| ends(i).map(|e| (i, e.0, e.1))).collect();
+    if shown(from) == shown(to) {
+        return Some(format!("{name} ends where it started, at {}", shown(to)));
+    }
+    let up = to > from;
+    // Said only where it is so as an amount and as a share.
+    let factor = |a: f64, b: f64| if a > 0.0 && b > 0.0 { (b / a).ln().abs() } else { f64::INFINITY };
+    let most = others.iter().all(|&(_, a, b)| {
+        (b - a).abs() < (to - from).abs() && (factor(a, b) < factor(from, to) || factor(from, to).is_infinite())
+    });
+    let most = if most && others.len() > 1 { " most" } else { "" };
+    let judged = opts.better.map_or("", |b| if up == (b == Better::Higher) { ": better" } else { ": worse" });
+    let verb = |up: bool| if up { "rose" } else { "fell" };
+    let mut said = format!("{name} {}{most} from {} to {}", verb(up), shown(from), shown(to));
+    if let [(other, a, b)] = others[..] {
+        let beside = match shown(a) == shown(b) {
+            true => format!("{} stayed at {}", names[other], shown(b)),
+            false => format!("{} {} from {} to {}", names[other], verb(b > a), shown(a), shown(b)),
+        };
+        if said.chars().count() + judged.len() + beside.chars().count() + 7 <= super::HEADLINE {
+            return Some(format!("{said}{judged}, while {beside}"));
+        }
+    }
+    said.push_str(judged);
     Some(said)
 }
 
@@ -2043,10 +2267,10 @@ fn change_labels(
     indexed: &indexed::Indexed,
     unit: Option<Unit>,
     room: usize,
-    samples: bool,
+    samples: Option<fn(usize) -> char>,
     names: &[String],
 ) -> Vec<String> {
-    let room = room.saturating_sub(if samples { 2 } else { 0 });
+    let room = room.saturating_sub(if samples.is_some() { 2 } else { 0 });
     let tails: Vec<String> = indexed
         .series
         .iter()
@@ -2068,8 +2292,8 @@ fn change_labels(
                 false => truncate(name, room.max(4)),
             };
             match samples {
-                true => format!("{} {label}", trace::sample(i)),
-                false => label,
+                Some(sample) => format!("{} {label}", sample(i)),
+                None => label,
             }
         })
         .collect()
@@ -2370,12 +2594,52 @@ fn said_of(
         let fmt = Fmt { value: &long, x: &x, year: data.years() };
         Some(fitted_path(&points[0], found, &fmt, unit_name(opts), opts.width))
     };
+    // What a reader asks of a line first: how far it went.
+    let went = || {
+        let one = match &facts[..] {
+            [one] if opts.as_asked && data.total_series == 1 && !data.series[0].noisy && cycle(data).is_none() => one,
+            _ => return None,
+        };
+        let fmt = Fmt { value: &long, x: &x, year: data.years() };
+        summary::went(one, &names[0], &fmt)
+    };
+    let closed = || {
+        let one_unit = alike || unit.is_some() || unit_name(opts).is_some();
+        let fmt = Fmt { value: &long, x: &x, year: data.years() };
+        let whole = one_unit && data.total_series == 2;
+        whole.then(|| summary::lead_closed(&facts, &|i| names[i].clone(), &fmt)).flatten()
+    };
     let said = match (&facts[..], &named[..]) {
         ([now, before], _) if opts.versus => summary::versus(now, before, &fmt),
         // At its own high or low the two sides say nothing: its path does.
         ([one], [mark]) if !at_extreme(one.points, mark) => summary::split_in(one, mark.x, &mark.label, &fmt, unit_name(opts).filter(|_| unit.is_none())),
-        _ => stepped(data, &value, range, unit, opts).or_else(at_another).or_else(pathed).or_else(swung).unwrap_or_else(|| {
+        _ => closed().or_else(|| stepped(data, &value, range, unit, opts)).or_else(at_another).or_else(went).or_else(pathed).or_else(swung).unwrap_or_else(|| {
             let fmt = Fmt { value: &long, x: &x, year: data.years() };
+            if opts.as_asked && !opts.versus && points.len() > 1 && points.iter().all(|p| !p.is_empty()) {
+                // A break or a turn is what the reader came for. The lines of
+                // unlike columns are never ranked against each other.
+                let units: Vec<_> = data.series.iter().map(|s| summary::unit_of(&s.name)).collect();
+                let one_word = units[0].is_some() && units.iter().all(|u| *u == units[0]);
+                // Two lines whose values never meet say nothing by who is above.
+                let spans: Vec<_> = points.iter().map(|p| crate::stats::range(p.iter().map(|p| p.1))).collect();
+                let meet = spans[0].0 <= spans[1].1 && spans[1].0 <= spans[0].1;
+                let paired = data.flows || points.len() == 2 && data.counts && left_and_arrived(&names).is_some();
+                let apart = if points.len() == 2 { !meet && !paired } else { !data.counts };
+                let unlike = !(alike || unit.is_some() || one_word) && apart;
+                let led = crate::breaks::broke(&points, &names, &fmt).or_else(|| {
+                    // `at step 2,800`: a bare number says nothing of what it counts.
+                    let named = |v: f64| match &data.axis {
+                        Axis::Number => format!("{} {}", data.x_name.replace(char::is_control, " "), value(v)),
+                        _ => x(v),
+                    };
+                    crate::breaks::turned(&points, &names, &Fmt { value: &long, x: &named, year: data.years() })
+                });
+                match (led, unlike) {
+                    (Some(led), _) => return led,
+                    (None, true) => return crate::breaks::each(&points, &names, &fmt),
+                    _ => {}
+                }
+            }
             // One value far above everything, among lines that jump, is the
             // story; between calm lines it is the widest gap of their relation.
             let told: Vec<usize> = (0..facts.len()).filter(|&i| !facts[i].points.is_empty()).collect();
@@ -2553,7 +2817,7 @@ const PATH_LINES: usize = 3;
 
 /// Whether a sentence is a path, which may take [`PATH_LINES`].
 fn is_path(said: &str) -> bool {
-    said.starts_with("from ") && said.contains(", ends at ")
+    said.contains(" and ended at ")
 }
 
 /// Whether a sentence tells how a series stood to a limit ([`limit`]).
@@ -2603,6 +2867,7 @@ impl Inset {
         };
         let at = |v: f64| short_x(&data.axis, data.ends(), v);
         let series = Series {
+            every_gap: false,
             name: data.series[0].name.clone(),
             points: near,
             gaps: 0,
@@ -2612,6 +2877,7 @@ impl Inset {
             crowd: 0,
             curve: false,
             ends_own: false,
+            joined: false,
             carried: 0,
         };
         Inset {
@@ -2691,19 +2957,21 @@ fn event_said(data: &Data, (a, b): (usize, usize), name: &str, value: &dyn Fn(f6
         .reduce(|x, y| if (y.1 > x.1) == up && y.1 != x.1 { y } else { x })
         .unwrap_or(points[a]);
     let at = |x: f64| short_x(&data.axis, data.ends(), x);
-    let verb = if up { "rose" } else { "fell" };
     let peak = at(top.0);
     let around = match before == after {
         true => format!("about {before} before and after"),
         false => format!("about {before} before, {after} after"),
     };
-    // From when to when, unless both are the time of the peak itself.
+    // From when to when, unless both are the time of the peak itself: one day
+    // far off is a peak, not a rise.
     let (from, to) = (at(points[a].0), at(points[b].0));
-    let span = match from == peak && to == peak {
-        true => String::new(),
-        false => format!(", {}", summary::from_to(&from, &to)),
+    let (verb, span) = match (from == peak && to == peak, up) {
+        (true, true) => ("peaked at", String::new()),
+        (true, false) => ("dropped to", String::new()),
+        (false, true) => ("rose to", format!(", {}", summary::from_to(&from, &to))),
+        (false, false) => ("fell to", format!(", {}", summary::from_to(&from, &to))),
     };
-    format!("{name} {verb} to {} {} {peak}{span}; {around}", value(top.1), summary::on_day(&peak))
+    format!("{name} {verb} {} {} {peak}{span}; {around}", value(top.1), summary::on_day(&peak))
 }
 
 /// The sentence of a spike in a series that goes up and down: how far and when,
@@ -2722,30 +2990,66 @@ fn spike_said(data: &Data, (a, b): (usize, usize), name: &str, value: &dyn Fn(f6
     format!("{name} {verb} {}{word} {on} {when}; otherwise {} to {}{still}", value(v), value(low), value(high))
 }
 
+/// The most turns a path is told with: more than a rise, a fall and an end are
+/// a list of numbers, which the marks on the line show better.
+const PATH_TURNS: usize = 2;
+
+/// Whether each turn is the furthest the series went since the one before it:
+/// `up to 1,480` is false of a fall from 1,660.
+fn legs_hold(points: &[(f64, f64)], turned: &[usize]) -> bool {
+    let mut from = 0;
+    turned.iter().all(|&k| {
+        let up = points[k].1 > points[from].1;
+        let leg = &points[std::mem::replace(&mut from, k)..=k];
+        leg.iter().all(|p| if up { p.1 <= points[k].1 } else { p.1 >= points[k].1 })
+    })
+}
+
+/// The turns less the ones that say least: the last one, or two neighbours,
+/// where what is left still holds. The one furthest from the start stays to the
+/// end.
+fn fewer_turns(points: &[(f64, f64)], turned: &[usize]) -> Vec<usize> {
+    let y = |k: usize| points[k].1;
+    let (first, end) = (y(0), y(points.len() - 1));
+    let far = turned.iter().copied().max_by(|&a, &b| (y(a) - first).abs().total_cmp(&(y(b) - first).abs()));
+    let mut ways: Vec<(f64, Vec<usize>)> = Vec::new();
+    for i in 0..turned.len() {
+        let (gone, size) = match turned.get(i + 1) {
+            Some(&next) => (2, (y(next) - y(turned[i])).abs()),
+            None => (1, (end - y(turned[i])).abs()),
+        };
+        let left: Vec<usize> = [&turned[..i], &turned[i + gone..]].concat();
+        if far.is_none_or(|k| left.contains(&k)) && legs_hold(points, &left) {
+            ways.push((size, left));
+        }
+    }
+    let least = ways.into_iter().reduce(|a, b| if b.0 < a.0 { b } else { a });
+    least.map_or_else(
+        || match turned {
+            [_] => Vec::new(),
+            _ => far.into_iter().filter(|&k| legs_hold(points, &[k])).collect(),
+        },
+        |found| found.1,
+    )
+}
+
 /// The path, without its smallest middle turns where all do not fit: its end
 /// is never cut.
 fn fitted_path(
     points: &[(f64, f64)],
-    (mut turned, mut cut): (Vec<usize>, bool),
+    (mut turned, _): (Vec<usize>, bool),
     fmt: &Fmt,
     word: Option<&str>,
     width: usize,
 ) -> String {
     loop {
-        let said = summary::path(points, &(turned.clone(), cut), fmt, word);
+        let said = summary::path(points, &turned, fmt, word);
         let lines = wrap_notes(std::slice::from_ref(&said), width).len();
-        if lines <= PATH_LINES && said.chars().count() <= super::HEADLINE || turned.is_empty() {
+        let fits = lines <= PATH_LINES && said.chars().count() <= super::HEADLINE;
+        if fits && turned.len() <= PATH_TURNS && legs_hold(points, &turned) || turned.is_empty() {
             return said;
         }
-        let y = |k: usize| points[k].1;
-        let size = |i: usize| {
-            let from = if i == 0 { 0 } else { turned[i - 1] };
-            let to = turned.get(i + 1).copied().unwrap_or(points.len() - 1);
-            (y(turned[i]) - y(from)).abs().min((y(to) - y(turned[i])).abs())
-        };
-        let smallest = (0..turned.len()).fold(0, |k, i| if size(i) < size(k) { i } else { k });
-        turned.remove(smallest);
-        cut = true;
+        turned = fewer_turns(points, &turned);
     }
 }
 
@@ -2836,7 +3140,9 @@ fn related(data: &Data, fmt: &Fmt, opts: &Options, alike: bool, unit: Option<Uni
         .filter_map(|p| Some((p.0, p.1, *other.get(&p.0.to_bits())?)))
         .collect();
     let n = shared.len();
-    if n < PAIRED {
+    // Of several rows at one x none is the other's.
+    let several = |s: &Series| s.drawn().zip(s.drawn().skip(1)).any(|(p, q)| p.0 == q.0);
+    if n < PAIRED || several(a) || several(b) {
         return None;
     }
     let points: Vec<(f64, Option<f64>)> = shared.iter().map(|s| (s.0, Some(s.1))).collect();
@@ -2846,6 +3152,8 @@ fn related(data: &Data, fmt: &Fmt, opts: &Options, alike: bool, unit: Option<Uni
     if paired && whole && (!data.grouped || opts.tallied) && word != "rows" && evenly_spaced(&data.axis, &points) {
         return Some(balance(data, &shared, &names, fmt, unit, unit_name(opts), word));
     }
+    let at_values = format!("values of {}", data.x_name.replace(char::is_control, " "));
+    let word = if opts.group_means && word == "rows" { &at_values } else { word };
     let above = shared.iter().filter(|s| s.1 > s.2).count();
     let below = shared.iter().filter(|s| s.1 < s.2).count();
     let range = crate::stats::range(shared.iter().flat_map(|s| [s.1, s.2]));
@@ -3359,6 +3667,85 @@ pub(super) fn fine(opts: &Options) -> bool {
     opts.marks == Resolution::Braille
 }
 
+/// The marks of the lines of one plot where their strokes cannot tell them
+/// apart. All are ASCII, and none is a piece of a line.
+const LINE_MARKS: [char; 24] = [
+    'o', 'x', '#', '@', '%', '&', '=', '$', '*', '^', '~', 'a', 'b', 'c', 'd', 'e', 'h', 'k', 'm', 'n', 's', 'u', 'w', 'z',
+];
+/// The plain strokes there are.
+const PLAIN_STROKES: usize = 4;
+
+fn line_mark(i: usize) -> char {
+    LINE_MARKS[i % LINE_MARKS.len()]
+}
+
+/// Whether the lines of a plot of `series` carry a mark each: in plain text,
+/// where braille dots or `--ascii` make them look alike, or where there are
+/// more of them than strokes.
+fn marked(opts: &Options, series: usize) -> bool {
+    opts.surface == Surface::Plain && series > 1 && (fine(opts) || opts.ascii || series > PLAIN_STROKES)
+}
+
+/// What a label of each series starts with, where it starts with anything.
+fn sample_of(opts: &Options, series: usize) -> Option<fn(usize) -> char> {
+    if opts.surface != Surface::Plain || series < 2 {
+        None
+    } else if marked(opts, series) {
+        Some(line_mark)
+    } else {
+        (!fine(opts)).then_some(trace::sample as fn(usize) -> char)
+    }
+}
+
+/// Stamp each line with its mark every few columns, the lines in turn, so that
+/// lines which run together still show each mark.
+fn stamp_marks(
+    canvas: &mut Canvas,
+    series: &[Series],
+    spans: &trace::Spans,
+    (x, y): (&XScale, &YScale),
+    (left, top): (usize, usize),
+    opts: &Options,
+) {
+    let gap = (series.len() + 2).max(8);
+    let mut taken = std::collections::HashSet::new();
+    for (i, one) in series.iter().enumerate() {
+        // The cells this line alone would ink, column by column.
+        let inked: Vec<Vec<usize>> = if fine(opts) {
+            let mut dots = Pixels::new(x.cells, y.rows());
+            draw_series(&mut dots, one, x, y, 0);
+            let mut alone = Canvas::new(x.cells, y.rows() + 1);
+            draw_rules(&mut alone, y, &dots, 0, 0);
+            let dot = |c, r| ('\u{2801}'..='\u{28ff}').contains(&alone.get(c, r).ch);
+            (0..x.cells).map(|c| (0..y.rows()).filter(|&r| dot(c, r)).collect()).collect()
+        } else {
+            let rows = |s: &Option<(usize, usize)>| s.map_or_else(Vec::new, |(a, b)| (a..=b).collect());
+            spans.get(i).map_or_else(Vec::new, |held| held.iter().map(rows).collect())
+        };
+        let mut due = 1 + i * gap / series.len();
+        let mut shown = false;
+        for (c, rows) in inked.iter().enumerate() {
+            if c < due {
+                continue;
+            }
+            let Some(&row) = rows.get(rows.len() / 2) else { continue };
+            if taken.insert((c, row)) {
+                canvas.put(left + c, top + row, line_mark(i), Role::Mark, Some(i));
+                shown = true;
+                due = c + gap;
+            }
+        }
+        // A short line, between two stamps, still has one.
+        if !shown {
+            let mut free = inked.iter().enumerate().flat_map(|(c, rows)| rows.iter().map(move |&r| (c, r)));
+            if let Some((c, row)) = free.find(|&at| !taken.contains(&at)) {
+                taken.insert((c, row));
+                canvas.put(left + c, top + row, line_mark(i), Role::Mark, Some(i));
+            }
+        }
+    }
+}
+
 /// What the lines of one plot are drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Drawn {
@@ -3373,6 +3760,11 @@ pub(super) enum Drawn {
     Line,
 }
 
+/// Whether the lines are the plain joined stroke nobody asked to be otherwise.
+fn joined(opts: &Options) -> bool {
+    opts.as_asked && opts.style == Style::Auto && !fine(opts)
+}
+
 /// [`drawn_as`] for the series of one plot `x.cells` wide. Strokes in colour,
 /// where no style was asked for, are lines of braille dots: every column joined
 /// to the next, so a line reads as one line. The box-drawing pieces of
@@ -3382,6 +3774,10 @@ pub(super) enum Drawn {
 /// of its values: it is the line of dots through every one.
 pub(super) fn mark_of(opts: &Options, series: &[Series], x: &XScale, y: &YScale) -> Drawn {
     let drawn = drawn_as(opts, series.len(), y);
+    // One mark for a line, in colour and in plain text.
+    if joined(opts) && !to_a_date(opts) {
+        return Drawn::Strokes;
+    }
     // A running total goes through every row's total in straight segments,
     // beside a goal and wherever a column of a plain stroke would hold several.
     let total = opts.cumulative && series.len() == 1 && opts.style == Style::Auto && !fine(opts);
@@ -3798,10 +4194,10 @@ pub(super) fn line_columns(opts: &Options, drawn: Drawn, cells: usize) -> usize 
     cells * if fine(opts) || drawn == Drawn::Line { 2 } else { 1 }
 }
 
-/// A goal with a date, in no style asked for: the way there is drawn beside the
-/// series, which a body would hide.
+/// A goal with a date, or the line y = x, in no style asked for: the way there
+/// is drawn beside the series, which a body would hide.
 fn to_a_date(opts: &Options) -> bool {
-    opts.level.is_some() && opts.due.is_some() && opts.style == Style::Auto
+    (opts.diagonal || !opts.bands.is_empty() || opts.level.is_some() && opts.due.is_some()) && opts.style == Style::Auto
 }
 
 /// Whether the axis of a lone series starts at zero although no value is near
@@ -3811,6 +4207,10 @@ fn to_a_date(opts: &Options) -> bool {
 /// Of more values than the plot has columns no area is drawn, and a line has
 /// no need of zero: its axis starts there only where the values come near.
 fn from_zero(opts: &Options, lo: f64, hi: f64, values: usize) -> bool {
+    // A line starts near its values, or at a zero that is all but one of them.
+    if joined(opts) && !opts.cumulative && opts.level.is_none() {
+        return !opts.log && lo > 0.0 && lo <= ZERO_NEAR * (hi - lo);
+    }
     let asked = opts.style == Style::Stroke || to_a_date(opts) && !opts.cumulative;
     let line = values > opts.width && opts.style == Style::Auto && opts.level.is_none() && !opts.cumulative;
     let share = if line { LINE_ZERO_SHARE } else { ZERO_SHARE };
@@ -3821,6 +4221,8 @@ fn from_zero(opts: &Options, lo: f64, hi: f64, values: usize) -> bool {
 /// area, and those of a line through many values.
 const ZERO_SHARE: f64 = 0.4;
 const LINE_ZERO_SHARE: f64 = 0.6;
+/// A lowest value this near zero, in parts of the range, has zero in view.
+const ZERO_NEAR: f64 = 0.15;
 
 /// A y scale for lines: ticks chosen as for the dot marks, values placed on
 /// those or else on eighths of a row.
@@ -3850,6 +4252,18 @@ fn target_label(target: f64, unit: Option<Unit>, word: Option<&str>) -> String {
     }
 }
 
+/// The points of each series on each side of y = x, of as many as fit.
+fn sides_said(sides: &[(String, reference::Sides)]) -> Option<String> {
+    if let [(_, one)] = sides {
+        return Some(one.said("point", "y = x"));
+    }
+    let said = |n: usize| {
+        let each = sides[..n].iter().map(|(name, s)| format!("{name} {} and {}", s.above, s.below));
+        format!("points above and below y = x: {}", each.collect::<Vec<_>>().join(", "))
+    };
+    (1..=sides.len()).rev().map(said).find(|s| str_width(s) <= super::HEADLINE)
+}
+
 /// A projection is no more exact than three figures.
 fn projected(v: f64) -> f64 {
     let size = 10f64.powf(v.abs().max(1.0).log10().floor() - 2.0).max(0.01);
@@ -3866,7 +4280,7 @@ fn rule_row(height: f64, scale: &YScale) -> usize {
 /// rule takes the row that position lies in, on a boundary the one above. It
 /// runs through every cell but those of a data line, the body of an area
 /// included.
-fn draw_target(
+pub(super) fn draw_target(
     canvas: &mut Canvas,
     height: f64,
     label: &str,
@@ -3927,6 +4341,14 @@ const NOTE_COLUMNS: [&str; 9] =
     ["note", "notes", "comment", "comments", "event", "events", "remark", "annotation", "whathappened"];
 /// The most series that each keep a hue of their own.
 const OWN_HUES: usize = 6;
+
+/// Whether the lines beside the one that stands out keep hues of their own. On
+/// a light card there are no hues that are quieter than another and can be read:
+/// they are told from a leader, which is near black, and from no other hue.
+fn own_hues(data: &Data, opts: &Options, leader: bool) -> bool {
+    data.total_series <= OWN_HUES && (leader || !opts.theme.light())
+}
+
 /// Whether the x of `data` is a time, as the rows behind a line of means are.
 fn marks_rows(data: &Data) -> bool {
     matches!(data.axis, Axis::Time { .. })
@@ -4011,6 +4433,7 @@ fn rows_said(data: &Data, marks: &[annotate::Mark], unit: Option<Unit>, opts: &O
                 percent,
                 better: opts.better.map(|b| b == Better::Higher),
                 counted: data.x_name.clone(),
+                means: opts.as_asked,
             };
             smooth::trend(&data.axis, held, None, &words)
         }
@@ -4246,11 +4669,11 @@ fn label_text(
     data: &Data,
     unit: Option<Unit>,
     room: usize,
-    samples: bool,
+    samples: Option<fn(usize) -> char>,
     bare: bool,
     names: &[String],
 ) -> Vec<String> {
-    let room = room.saturating_sub(if samples { 2 } else { 0 });
+    let room = room.saturating_sub(if samples.is_some() { 2 } else { 0 });
     let parts: Vec<Option<(String, String)>> = data
         .series
         .iter()
@@ -4288,10 +4711,9 @@ fn label_text(
         })
         .enumerate()
         .map(|(i, label)| {
-            if samples && !label.is_empty() {
-                format!("{} {label}", trace::sample(i))
-            } else {
-                label
+            match samples.filter(|_| !label.is_empty()) {
+                Some(sample) => format!("{} {label}", sample(i)),
+                None => label,
             }
         })
         .collect()
@@ -4314,11 +4736,20 @@ fn layout(
         y0 = y0.min(y);
         y1 = y1.max(y);
     }
+    for (_, interval) in opts.bands.iter().flat_map(|b| &b.points) {
+        // On a log axis an end at zero or below is cut at the edge.
+        let low = Some(interval.low()).filter(|&v| !opts.log || v > 0.0);
+        (y0, y1) = (y0.min(low.unwrap_or(y0)), y1.max(interval.high()));
+    }
     if let Some(means) = &data.means {
         (x0, x1) = means.ends;
     }
     if let Some(fit) = data.fit {
         (y0, y1) = fit;
+    }
+    // The date asked about is on the chart, though the goal is reached before.
+    if let Some(due) = opts.due.filter(|_| !data.ahead.is_empty()) {
+        x1 = x1.max(due);
     }
     // The pace to a goal runs to the end of its year, and a continuation to
     // where it lands.
@@ -4333,6 +4764,9 @@ fn layout(
     }
     if data.series.len() == 1 && !fine(opts) && from_zero(opts, y0, y1, data.series[0].drawn().count()) {
         y0 = 0.0;
+    }
+    if let Some((low, high)) = opts.panel.and_then(|p| p.y) {
+        (y0, y1) = (y0.min(low), y1.max(high));
     }
     let mut y = line_scale(opts, y0, y1, rows);
     let ratio = changes.is_some_and(|(indexed, _)| by_ratio(indexed));
@@ -4393,7 +4827,7 @@ fn layout(
         _ => 0,
     };
     // Labels and their two-cell gap may take 40% of the width.
-    let samples = opts.surface == Surface::Plain && !fine(opts) && data.series.len() > 1;
+    let samples = sample_of(opts, data.series.len());
     let room = (opts.width * 2 / 5).saturating_sub(2);
     let fitted = |bare: bool| {
         let names = said_names(data, opts);
@@ -4651,7 +5085,7 @@ fn overlap_note(
     if let Some(s) = quiet {
         let others: Vec<usize> = every.iter().copied().filter(|&i| i != s).collect();
         let note = listed(&others)
-            .map(|names| match data.total_series <= OWN_HUES {
+            .map(|names| match own_hues(data, opts, false) {
                 true => format!("{names} are drawn fainter: they lie too close to tell apart"),
                 false => format!("{names} are in one tone: they lie too close to tell apart"),
             });
@@ -4742,6 +5176,7 @@ pub(super) fn draw_marks(
 ) -> usize {
     let colour = opts.surface == Surface::Colour;
     let none = Pixels::new(x.cells, y.rows());
+    let mut spans = trace::Spans::new();
     match (mark_of(opts, series, x, y), dots) {
         (Drawn::Area | Drawn::Blocks, _) => {
             return trace::ribbons(canvas, series, x, y, (left, top));
@@ -4759,8 +5194,11 @@ pub(super) fn draw_marks(
                 draw_rules(canvas, y, &none, left, top);
                 centre_rules(canvas, y, x.cells, left, top);
             }
-            trace::strokes(canvas, series, x, y, (left, top), colour);
+            spans = trace::strokes(canvas, series, x, y, (left, top), colour);
         }
+    }
+    if marked(opts, series.len()) {
+        stamp_marks(canvas, series, &spans, (x, y), (left, top), opts);
     }
     0
 }
@@ -5219,11 +5657,58 @@ pub(super) fn draw_panel(table: &Table, spec: &LineSpec, opts: &Options) -> Resu
     draw(table, spec, opts, None, None)
 }
 
+/// Whether the lines will be means of whole periods, taken from every row.
+pub(crate) fn in_periods(table: &Table, spec: &LineSpec, opts: &Options) -> bool {
+    let Ok(mut data) = gather(table, spec, opts, DEFAULT_TOP) else {
+        return false;
+    };
+    let events: Vec<Vec<(f64, f64)>> = data.series.iter().map(|s| s.drawn().collect()).collect();
+    let noisy: Vec<bool> = data.series.iter().map(|s| s.noisy).collect();
+    if opts.log || opts.level.is_some() || opts.index {
+        return false;
+    }
+    if together::plan(&data.axis, &events, &noisy).is_some() {
+        return true;
+    }
+    calm::draw_means(&mut data, None, opts);
+    data.means.is_some()
+}
+
 /// Why the gap view is drawn: `--gap`, or a close race of running totals.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gap {
     Asked,
     Unasked,
+}
+
+/// The x each cell of the plot stands for. Of names further apart than a cell,
+/// a cell stands for the nearest.
+pub(super) fn across(axis: &Axis, scale: &XScale, column: usize) -> under::Axis {
+    let steps = (2 * scale.cells).saturating_sub(1).max(1) as f64;
+    let at = |cell: usize| {
+        let pos = (2 * cell) as f64 - 0.5;
+        scale.min + (pos / steps * (scale.max - scale.min)).clamp(0.0, scale.max - scale.min)
+    };
+    let edges: Vec<f64> = (0..=scale.cells).map(at).collect();
+    let Axis::Text(names) = axis else {
+        return under::Axis::Edges { column, edges };
+    };
+    let in_cell = |cell: usize| -> Vec<String> {
+        let (from, to) = (edges[cell], edges[cell + 1]);
+        let last = cell + 1 == scale.cells;
+        let held = |i: usize| i as f64 >= from && ((i as f64) < to || last);
+        let inside: Vec<String> =
+            (from.max(0.0) as usize..names.len().min(to.max(0.0) as usize + 1))
+                .filter(|&i| held(i))
+                .map(|i| names[i].clone())
+                .collect();
+        let near = ((from + to) / 2.0).round().max(0.0) as usize;
+        match inside.is_empty() {
+            true => names.get(near).cloned().into_iter().collect(),
+            false => inside,
+        }
+    };
+    under::Axis::Names { column, names: (0..scale.cells).map(in_cell).collect() }
 }
 
 /// `flat` names the series a linear scale would have flattened, when the log
@@ -5278,9 +5763,36 @@ fn draw(
     }
     let mut landed = false;
     let mut stepped = None;
+    if opts.diagonal && !matches!(data.axis, Axis::Number) {
+        return Err(Error::new("--target x is the line y = x: it needs numbers on x too")
+            .hint("pass a column of numbers with -x, or a level such as --target 500"));
+    }
+    let sides: Vec<(String, reference::Sides)> = match opts.diagonal {
+        true => {
+            let of = |s: &Series| Some((s.name.replace(char::is_control, " "), reference::Sides::of(s.drawn(), opts)?));
+            data.series.iter().filter_map(of).collect()
+        }
+        false => Vec::new(),
+    };
+    if opts.stats {
+        exact.extend(sides.iter().map(|(name, s)| format!("{name}: {}", s.stat("y = x"))));
+    }
     let goal_facts = match (opts.level, opts.better) {
-        (Some(_), _) if opts.due.is_some() && data.pace.is_some() => {
-            data.pace.map(|pace| due_said(&data, pace, own_unit, opts))
+        _ if opts.diagonal => sides_said(&sides),
+        (Some(target), _) if opts.due.is_some() && data.pace.is_some() => {
+            // What fills up and is cleared out has no even pace: it runs at its
+            // rate since the last time, and the date is what it is held against.
+            match landing(&data, target, own_unit, opts).filter(|l| !opts.cumulative && !l.ahead.is_empty()) {
+                Some(Landing { said, ahead, jump, around }) => {
+                    let said = beside_due(said, &data, (target, own_unit), opts.due);
+                    (data.pace, data.forecast) = (None, None);
+                    data.ahead = ahead;
+                    stepped = Some((jump, around));
+                    landed = true;
+                    Some(said)
+                }
+                None => data.pace.map(|pace| due_said(&data, pace, own_unit, opts)),
+            }
         }
         (Some(target), _) => match landing(&data, target, own_unit, opts).filter(|_| !opts.cumulative) {
             Some(Landing { said, ahead, jump, around }) => {
@@ -5411,13 +5923,13 @@ fn draw(
     };
     let jumpy = smooth::jumpy(&data.axis, &single, data.series[0].noisy) || smooth::restless(&data.axis, &single);
     let jumpy = alone && jumpy;
-    let smoothed = match jumpy && !opts.raw && !opts.log && opts.level.is_none() {
+    let smoothed = match jumpy && !opts.raw && !opts.log && opts.level.is_none() && !opts.diagonal && opts.bands.is_empty() {
         true => smooth::plan(&data.axis, &single, data.series[0].noisy),
         false => None,
     };
     // Several series of single events: one period for all.
     let apiece = data.series.len() > 1 && race.is_none() && indexed.is_none() && !opts.pooled;
-    let apiece = apiece && !opts.versus && !opts.raw && !opts.log && opts.level.is_none() && !opts.cumulative;
+    let apiece = apiece && !opts.versus && !opts.raw && !opts.log && opts.level.is_none() && !opts.diagonal && opts.bands.is_empty() && !opts.cumulative;
     let events: Vec<Vec<(f64, f64)>> = match apiece {
         true => data.series.iter().map(|s| s.drawn().collect()).collect(),
         false => Vec::new(),
@@ -5551,6 +6063,7 @@ fn draw(
             percent,
             better: opts.better.map(|b| b == Better::Higher),
             counted: data.x_name.clone(),
+            means: opts.as_asked,
         }
     });
     // A series drawn as means has no single peak or low to point at.
@@ -5594,6 +6107,24 @@ fn draw(
         marks.push(one);
         marks.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
+    // The odd days of a line of weekly means, each with its value and its date.
+    for &(a, _, k) in smoothed.iter().filter(|_| !none).flat_map(|s| &s.odd) {
+        let (x, v) = single[k];
+        if marks.iter().any(|m| m.x == x) || asked && marks.iter().any(|m| m.named) {
+            continue;
+        }
+        let low = v < single[a - 1].1;
+        let word = match () {
+            _ if single.iter().all(|p| p.1 <= v) => "peak ",
+            _ if single.iter().all(|p| p.1 >= v) => "low ",
+            _ => "",
+        };
+        let mut one = plain_mark(x, format!("{word}{}, {}", value_text(v, own_unit), short_x(&data.axis, data.ends(), x)));
+        one.point = Some((v, low));
+        one.top = !low;
+        marks.push(one);
+        marks.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
     let marked_column = match none {
         true => None,
         false => add_notes(&mut marks, table, spec, &data),
@@ -5605,6 +6136,10 @@ fn draw(
     if periods.is_some() && !asked {
         let rule = shared.as_ref().map(|c| plain_mark(c.at, format!("{}, {}", c.head(), day(c.at))));
         marks = rule.into_iter().collect();
+    }
+    // No mark that nobody asked for: the sentence says the high and the low.
+    if opts.as_asked && !opts.own_marks && !asked && opts.since.is_none() && opts.due.is_none() {
+        marks.clear();
     }
     let (edges, mut marks): (Vec<_>, Vec<_>) = marks.into_iter().partition(|m| m.edge);
     // Two flows are told by their years: no single value of theirs is marked.
@@ -5684,7 +6219,7 @@ fn draw(
             let at = |x: f64| short_x(&full.axis, range, x);
             if let Some(indexed) = &indexed {
                 let names = spoken_names(full, opts);
-                let down = opts.leading() == End::Lowest;
+                let down = falls_first(indexed, opts);
                 let peaks = opts.lead == Some(End::Highest);
                 if let Some(said) = recovered(indexed, &names, full, &marks, unit, opts) {
                     return said;
@@ -5726,8 +6261,8 @@ fn draw(
                 return said.clone();
             }
             let said = sentence(full, &marks, &stated, unit, opts, spec.by.is_some() || opts.unit.is_some() || unit.is_some());
-            // Of many values, no change is told from two single ones.
-            let said = match alone && !opts.cumulative {
+            // Of many values drawn as means, no change is told from two single ones.
+            let said = match alone && !opts.cumulative && !opts.as_asked {
                 true => by_periods(said, &data, &single, unit, opts),
                 false => said,
             };
@@ -5740,7 +6275,7 @@ fn draw(
                     };
                     match said.contains(&x) {
                         true => said,
-                        false => format!("{said}; lowest {} {when} {x}", value_text(single[k].1, unit)),
+                        false => format!("{said}; the lowest was {} {when} {x}", value_text(single[k].1, unit)),
                     }
                 }
                 None => said,
@@ -5838,7 +6373,8 @@ fn draw(
             one.points = means.into_iter().map(|p| (p.0, Some(p.1))).collect();
             (one.noisy, one.gaps, one.curve) = (false, 0, true);
             one.gap_spans.clear();
-            one.keep.clear();
+            one.keep = smoothed.odd.iter().map(|&(_, _, k)| single[k]).collect();
+            data.odd = smoothed.odd.iter().map(|&(a, b, _)| b - a + 1).sum();
             data.faint = single.clone();
             data.ids = None;
             data.fit = means_fit(&data.series[0], &single, &marks);
@@ -6054,6 +6590,11 @@ fn draw(
                 list.insert(0, means.note(&|x| short_x(&data.axis, range, x)));
             }
             list.extend(outside(&data, layout.y.lo, layout.y.hi, unit));
+            match data.odd {
+                0 => {}
+                1 => list.push("1 odd day is in no mean and drawn at its own value".to_string()),
+                n => list.push(format!("{n} odd days are in no mean and drawn at their own values")),
+            }
             if let Some(Pace { to, target, .. }) = data.pace {
                 let ahead = match (&data.axis, opts.due) {
                     (Axis::Time { zone, .. }, Some(_)) => goal::date_ahead(to, zone, false),
@@ -6066,7 +6607,7 @@ fn draw(
             if data.forecast.is_some() {
                 let points: Vec<(f64, f64)> = data.series[0].drawn().collect();
                 let end = data.forecast.map_or(0.0, |p| projected(p.target));
-                let over = rate_from(&points).1;
+                let over = rate_from(&points, data.pace.is_some_and(|p| p.target >= p.start)).1;
                 list.insert(0, format!("{} is expected at the pace of {over}", value_text(end, unit)));
             }
             match data.ahead.len() {
@@ -6084,7 +6625,7 @@ fn draw(
             let (note, stand) = overlap_note(&data, &layout, opts, event);
             // A leader asked for stands out; past three series the colours
             // stay unless it was named by `--lead`.
-            let asked = opts.lead.is_some() || data.series.len() <= 3;
+            let asked = opts.lead.is_some() || opts.again.first.is_some() || data.series.len() <= 3;
             stands = leader.filter(|_| asked).or(stand).or(summed.map(|_| 0));
             if let Some(note) = note {
                 list.push(note);
@@ -6209,7 +6750,9 @@ fn draw(
 
     // The mark labels sit between the header and the plot.
     let top = head + annotate::rows(&placed);
+    // Odd days of a line of means stand on it already, each with its label.
     let inset = long_event
+        .filter(|_| smoothed.is_none())
         .filter(|_| opts.height.is_none())
         .map(|event| Inset::of(&data, event, &layout, opts));
     let lost_at = top + layout.y.rows();
@@ -6269,8 +6812,8 @@ fn draw(
     let quiet = |i: usize| stands.is_some_and(|s| s != i && i >= named_too);
     // Up to six series each keep a hue of their own, at lower strength beside
     // the named ones; from the seventh on they are one grey.
-    let few = data.total_series <= OWN_HUES;
-    let lower = move |i: usize| if few { Tone::Faint(i) } else { Tone::Quiet };
+    let few = own_hues(&data, opts, leader.is_some());
+    let lower = move |i: usize| if few { Tone::Dim(i) } else { Tone::Quiet };
     if stands.is_some() {
         for row in top..top + layout.y.rows() {
             for column in layout.left..layout.left + layout.x.cells {
@@ -6349,11 +6892,32 @@ fn draw(
             canvas.put(layout.left + column, lost_at, lost::SIGN, Role::MarkLabel, None);
         }
     }
-    for &pace in data.pace.iter().chain(&data.ahead) {
+    for &pace in &data.ahead {
+        draw_pace(&mut canvas, pace, &layout, top, &height, Tone::Text);
+    }
+    if let Some(mut pace) = data.pace {
+        // Where the way of the data is measured against a date, the pace stops
+        // with the data: past it only what is expected is drawn, or the two
+        // would both look like a forecast.
+        if let Some((at, _)) = data.series[0].drawn().last().filter(|p| opts.due.is_some() && !opts.cumulative && p.0 < pace.to) {
+            pace.target = pace.start + (pace.target - pace.start) * (at - pace.from) / (pace.to - pace.from);
+            pace.to = at;
+        }
         draw_pace(&mut canvas, pace, &layout, top, &height, Tone::Text);
     }
     if let Some(pace) = data.forecast {
         draw_pace(&mut canvas, pace, &layout, top, &height, Tone::Rest);
+    }
+    if opts.diagonal {
+        let x = &layout.x;
+        let value = |c: usize| x.min + c as f64 / (2 * x.cells - 1).max(1) as f64 * (x.max - x.min);
+        let dots = reference::diagonal((x.cells, layout.y.rows()), value, height);
+        reference::under(&mut canvas, &dots, (layout.left, top));
+    }
+    for (i, s) in data.series.iter().enumerate() {
+        let Some(band) = opts.bands.iter().find(|b| b.series == s.name) else { continue };
+        let plot = (layout.left, top, layout.x.cells, layout.y.rows());
+        interval::shade(&mut canvas, band, Tone::Faint(i), |x| layout.x.pos(x), height, plot);
     }
     draw_faint(&mut canvas, &data.faint, &layout, top, &height);
     draw_x_axis(&mut canvas, &ticks, layout.left, axis_row);
@@ -6387,6 +6951,10 @@ fn draw(
             label: mark.label,
         })
         .collect();
+    canvas.lies_under(
+        (layout.left, top, layout.x.cells, layout.y.rows()),
+        Axes { across: Some(across(&data.axis, &layout.x, spec.x)), ..Axes::default() },
+    );
     let meta = Meta {
         marks,
         plots: vec![PlotMeta {

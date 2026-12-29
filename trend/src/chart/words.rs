@@ -15,11 +15,7 @@ fn clean(name: &str) -> String {
 /// `highest Mon at 55`, but `23:00 is highest at 55`: two figures side by side
 /// do not say which is the name.
 pub(crate) fn end_at(word: &str, name: &str, value: &str) -> String {
-    let name = clean(name);
-    match name.split_once(':').is_some_and(|(h, m)| h.parse::<u8>().is_ok() && m.starts_with(|c: char| c.is_ascii_digit())) {
-        true => format!("{name} is {word} at {value}"),
-        false => format!("{word} {name} at {value}"),
-    }
+    format!("{} is {word} at {value}", clean(name))
 }
 
 /// The part of a label before the figure it carries after a comma: `Pizza
@@ -246,7 +242,11 @@ pub(crate) fn ranking(rows: &[(&str, f64)], rank: &Rank, show: Show, bare: Show)
             let counts = counts.map_or(String::new(), |(a, b)| {
                 format!(" ({} of {})", count(a as f64), count(b as f64))
             });
-            format!("{who} {is} {word} at {}{counts}", show(lead))
+            // `9 of 23 are highest at 5` is no way to say it.
+            match top.len() > crate::summary::NAMED {
+                true => format!("{who} share the {word}, {}", show(lead)),
+                false => format!("{who} {is} {word} at {}{counts}", show(lead)),
+            }
         }
     };
     if n == 2 && !tied {
@@ -439,7 +439,7 @@ pub fn columns(rows: &[(&str, f64)], doses: bool, show: Show) -> String {
     if top.1 == low.1 {
         return format!("every value is {}", show(top.1));
     }
-    let ends = format!("{}, {}", end_at("highest", top.0, &show(top.1)), end_at("lowest", low.0, &show(low.1)));
+    let ends = format!("{}, {} lowest at {}", end_at("highest", top.0, &show(top.1)), clean(low.0), show(low.1));
     if low.1 < 0.0 && top.1 > 0.0 {
         let above = rows.iter().filter(|r| r.1 > 0.0).count();
         return format!("{above} of {n} above zero; {ends}");
@@ -449,13 +449,14 @@ pub fn columns(rows: &[(&str, f64)], doses: bool, show: Show) -> String {
     if !(rises || falls) || n < 4 {
         return ends;
     }
-    let (verb, noun) = if rises { ("up", "rise") } else { ("down", "fall") };
+    let (verb, noun) = if rises { ("rose", "rise") } else { ("fell", "fall") };
+    let at = |name: &str| format!("{} {}", crate::summary::on_day(name), clean(name));
     let head = format!(
-        "{verb} at every step, from {} at {} to {} at {}",
+        "{verb} at every step, from {} {} to {} {}",
         show(first.1),
-        clean(first.0),
+        at(first.0),
         show(last.1),
-        clean(last.0)
+        at(last.0)
     );
     // Where most of it is done, when that is well before the end.
     let done = rows
@@ -506,7 +507,7 @@ pub fn groups(groups: &[(&str, &[f64])], show: Show) -> String {
             format!("{value} for {}", clean(g.0))
         })
         .collect();
-    let head = format!("median {}", said.join(", "));
+    let head = format!("the median is {}", said.join(if said.len() == 2 { " and " } else { ", " }));
     if all.len() > 2 {
         return head;
     }
@@ -779,15 +780,15 @@ mod tests {
         assert_eq!(say(&[("a", 2.0), ("b", 2.0)], false), "every value is 2");
         assert_eq!(
             say(&[("Jan", -2.0), ("Feb", 0.0), ("Mar", 4.0)], false),
-            "1 of 3 above zero; highest Mar at 4, lowest Jan at -2"
+            "1 of 3 above zero; Mar is highest at 4, Jan lowest at -2"
         );
         let sizes = [("1", 0.0), ("2", 60.0), ("4", 95.0), ("8", 99.0), ("16", 100.0)];
         assert_eq!(
             say(&sizes, true),
-            "up at every step, from 0 at 1 to 100 at 16; 90% of that rise is reached by 4"
+            "rose at every step, from 0 at 1 to 100 at 16; 90% of that rise is reached by 4"
         );
-        assert_eq!(say(&sizes, false), "up at every step, from 0 at 1 to 100 at 16");
-        assert_eq!(say(&[("a", 9.0), ("b", 3.0), ("c", 5.0)], true), "highest a at 9, lowest b at 3");
+        assert_eq!(say(&sizes, false), "rose at every step, from 0 at 1 to 100 at 16");
+        assert_eq!(say(&[("a", 9.0), ("b", 3.0), ("c", 5.0)], true), "a is highest at 9, b lowest at 3");
     }
 
     #[test]
@@ -798,15 +799,15 @@ mod tests {
         assert_eq!(say(&[("a", &[1.0, 3.0]), ("b", &[2.0])]), "the medians are equal at 2");
         assert_eq!(
             say(&[("miss", &[8.0, 9.0]), ("hit", &[1.0, 2.0])]),
-            "median 8.5 for miss, 1.5 for hit; the two do not overlap"
+            "the median is 8.5 for miss and 1.5 for hit; the two do not overlap"
         );
         assert_eq!(
             say(&[("hit", &[1.0, 2.0]), ("miss", &[1.0, 8.0, 9.0, 9.0])]),
-            "median 1.5 for hit, 8.5 for miss; 75% of miss is above every hit"
+            "the median is 1.5 for hit and 8.5 for miss; 75% of miss is above every hit"
         );
         assert_eq!(
             say(&[("a", &[1.0]), ("b", &[2.0]), ("c", &[3.0])]),
-            "median 1 for a, 2 for b, 3 for c"
+            "the median is 1 for a, 2 for b, 3 for c"
         );
     }
 

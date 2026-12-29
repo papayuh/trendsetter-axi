@@ -129,7 +129,8 @@ fn check(
     let max = values().fold(f64::NEG_INFINITY, f64::max);
 
     let cw = meta.cell_width;
-    assert!((1..=8).contains(&cw), "{context}");
+    // Up to 8, or a blank more than the longest name shown.
+    assert!((1..=17).contains(&cw), "{context}");
     // Where the top cells are more than twice the 90th percentile, the top
     // glyph starts at the 95th, and the cells above it carry their number.
     let cap = {
@@ -281,8 +282,13 @@ fn random_heatmaps_read_back() {
                 x_order
                     .iter()
                     .map(|&x| {
-                        let here = rows.iter().filter(|r| r.0 == x && r.1 == y);
-                        here.map(|r| r.2).reduce(|a, b| a + b)
+                        let here: Vec<f64> = rows.iter().filter(|r| r.0 == x && r.1 == y).map(|r| r.2).collect();
+                        match here[..] {
+                            [] => None,
+                            [one] => Some(one),
+                            // A mean is held to the digits it is told with.
+                            _ => Some(trend::num::derived(here.iter().sum::<f64>() / here.len() as f64)),
+                        }
                     })
                     .collect()
             })
@@ -327,7 +333,7 @@ fn fixed(csv: &str, truth: &[Vec<Option<f64>>], width: usize) -> (String, HeatMe
 fn one_cell_and_all_equal() {
     let (plain, meta) = fixed("x,y,v\na,b,7\n", &some(&[&[7.0]]), 80);
     assert_eq!((meta.cell_width, meta.numbers), (8, true), "{plain}");
-    assert!(plain.starts_with("v by y and x\nhighest 7 at b, a\n\nb    7\n"), "{plain}");
+    assert!(plain.starts_with("v by y and x\nb, a is 7\n\nb    7\n"), "{plain}");
     fixed("x,y,v\na,b,3\nc,b,3\n", &some(&[&[3.0, 3.0]]), 40);
     fixed("x,y,v\na,b,0\n", &some(&[&[0.0]]), 40);
 }
@@ -388,11 +394,11 @@ fn thinned_column_labels_get_ticks() {
 }
 
 #[test]
-fn a_missing_cell_is_blank_and_repeats_are_summed() {
+fn a_missing_cell_is_blank_and_repeats_are_averaged() {
     let csv = "x,y,v\na,r,1\nb,r,2\na,s,3\na,s,4\nb,s,\n";
-    let truth = vec![vec![Some(1.0), Some(2.0)], vec![Some(7.0), None]];
+    let truth = vec![vec![Some(1.0), Some(2.0)], vec![Some(3.5), None]];
     let (plain, _) = fixed(csv, &truth, 80);
-    assert!(plain.contains("1 cell had several rows: summed"), "{plain}");
+    assert!(plain.contains("1 cell had several rows: averaged"), "{plain}");
     assert!(
         plain.contains("1 row with a missing value skipped"),
         "{plain}"
@@ -475,7 +481,7 @@ fn cli_draws_and_refuses() {
     );
     assert_eq!(code, 0, "{err}");
     assert!(out.starts_with(
-        "n by day and hour\nhighest 2 ms at Tue, 10"
+        "n by day and hour\nTue, 10:00 is highest at 2 ms"
     ), "{out}");
     fails(
         &["heat", "-x", "day", "-y", "hour", "-z", "day"],
@@ -706,12 +712,12 @@ fn a_unit_word_goes_with_the_numbers_not_under_the_title() {
     };
     let plain = with("min");
     assert!(
-        plain.starts_with("v by y and x\nhighest 59.9 min at r, b"),
+        plain.starts_with("v by y and x\nr, b is highest at 59.9 min"),
         "{plain}"
     );
     assert!(plain.contains(" +59.9 min\n"), "{plain}");
     let plain = with("$");
-    assert!(plain.starts_with("v by y and x\n$\nhighest 59.9 at"), "{plain}");
+    assert!(plain.starts_with("v by y and x\n$\nr, b is highest at 59.9"), "{plain}");
 }
 
 /// Seven rows of 18 columns with one decimal, from `low` to `high`.
@@ -851,4 +857,51 @@ fn cells_that_print_the_same_whole_number_look_the_same() {
             }
         }
     }
+}
+
+/// The row labels of a heat grid drawn by the command line, top to bottom.
+fn rows_of(csv: &str, names: &[&str], flags: &[&str]) -> Vec<String> {
+    let args = [&["heat", "-x", "hour", "-y", "day", "-z", "n"], flags].concat();
+    let (code, out, err) = trend(&args, csv);
+    assert_eq!(code, 0, "{err}");
+    out.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|w| names.contains(w))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn weekdays_and_months_read_in_calendar_order() {
+    let grid = |days: &[&str]| {
+        let mut csv = String::from("day,hour,n\n");
+        for (i, day) in days.iter().enumerate() {
+            csv.push_str(&format!("{day},9,{i}\n{day},10,{}\n", i + 1));
+        }
+        csv
+    };
+    let shuffled = ["Fri", "Mon", "Sun", "Wed", "Tue", "Sat", "Thu"];
+    let week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    assert_eq!(rows_of(&grid(&shuffled), &week, &[]), week);
+    assert_eq!(rows_of(&grid(&shuffled), &week, &["--as-is"]), shuffled);
+    let short = ["Dec", "Feb", "Jan", "Sept", "Mar"];
+    assert_eq!(rows_of(&grid(&short), &short, &[]), ["Jan", "Feb", "Mar", "Sept", "Dec"]);
+    let long = ["October", "April", "January"];
+    assert_eq!(rows_of(&grid(&long), &long, &[]), ["January", "April", "October"]);
+    let mixed = ["Fri", "Jan", "Mon"];
+    assert_eq!(rows_of(&grid(&mixed), &mixed, &[]), mixed);
+    let plain = ["Rome", "Oslo", "Lima"];
+    assert_eq!(rows_of(&grid(&plain), &plain, &[]), plain);
+}
+
+#[test]
+fn a_month_axis_across_keeps_each_value_under_its_name() {
+    let csv = "month,row,n\nMar,a,3\nJan,a,1\nFeb,a,2\n";
+    let (code, out, err) = trend(&["heat", "-x", "month", "-y", "row", "-z", "n", "-w", "60"], csv);
+    assert_eq!(code, 0, "{err}");
+    let head = out.lines().find(|l| l.contains("Jan") && l.contains("Mar")).expect("labels");
+    assert!(head.find("Jan") < head.find("Feb") && head.find("Feb") < head.find("Mar"), "{out}");
+    let row = out.lines().find(|l| l.trim_start().starts_with("a ")).expect("the row");
+    let values: Vec<&str> = row.split_whitespace().skip(1).collect();
+    assert_eq!(values, ["1", "2", "3"], "{out}");
 }

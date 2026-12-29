@@ -305,9 +305,10 @@ fn a_table_with_times_and_no_numbers_needs_no_kind() {
     let csv = "date,version\n2025-01-05,a\n2025-02-09,b\n2025-03-02,c\n2025-03-03,d\n";
     let out = trend(&["-w", "80"], csv);
     assert!(out.starts_with("rows per "), "{out}");
-    let (code, _, err) = trend_at("2030-01-01", &[], "a,b\nx,y\nz,w\n");
-    assert_eq!(code, 2);
-    assert!(err.contains("cannot tell which chart to draw"), "{err}");
+    // Neither times nor numbers: a look at the columns.
+    let (code, out, _) = trend_at("2030-01-01", &[], "a,b\nx,y\nz,w\n");
+    assert_eq!(code, 0);
+    assert!(out.starts_with("Overview\n"), "{out}");
 }
 
 #[test]
@@ -553,14 +554,60 @@ fn the_lowest_of_many_are_counted_among_the_periods_that_are_over() {
     let (_, open, _) = trend_at("2026-12-24", &args, &csv);
     assert_eq!(
         said(&open),
-        "releases by month releases 10 of 24 are highest at 5; Dec 2026 is not over",
+        "releases by month releases 10 of 24 share the highest, 5; Dec 2026 is not over",
         "{open}"
     );
     // Once the month is over it is the lowest, alone.
     let (_, over, _) = trend_at("2027-01-05", &args, &csv);
     assert_eq!(
         said(&over),
-        "releases by month releases 10 of 24 are highest at 5",
+        "releases by month releases 10 of 24 share the highest, 5",
         "{over}"
     );
+}
+
+/// Jan 10 and 30, Feb 0 and 0, March nothing, April 50 and 70.
+const GAPPY: &str = "date,latency\n2026-01-01,10\n2026-01-31,30\n2026-02-01,0\n2026-02-28,0\n2026-04-01,50\n2026-04-30,70\n";
+
+#[test]
+fn an_asked_line_draws_one_value_per_period() {
+    let args = ["line", "-x", "date", "--per", "month", "--stats", "-w", "76"];
+    let count = said_below(&trend(&args, GAPPY));
+    assert!(count.contains("rows counted by month"), "{count}");
+    assert!(count.contains("n=4 first=2 (2026-01) min=0 (2026-03)"), "{count}");
+    // A mean, unless the total is asked for; March is a gap and February zero.
+    for (flags, made, stats) in [
+        (&["-y", "latency"][..], "latency averaged by month", "n=3 first=20 (2026-01) min=0 (2026-02) max=60 (2026-04)"),
+        (&["-y", "latency", "--mean"], "latency averaged by month", "n=3 first=20 (2026-01) min=0 (2026-02) max=60 (2026-04)"),
+        (&["-y", "latency", "--sum"], "latency totalled by month", "n=3 first=40 (2026-01) min=0 (2026-02) max=120 (2026-04)"),
+    ] {
+        let out = said_below(&trend(&[&args[..], flags].concat(), GAPPY));
+        for want in [made, stats, "1 empty value where a month has none", "1 gap"] {
+            assert!(out.contains(want), "no {want:?}: {out}");
+        }
+    }
+}
+
+#[test]
+fn a_long_line_of_means_is_not_drawn_across_a_missing_day() {
+    let mut csv = "date,v\n".to_string();
+    for day in (0..120).filter(|d| *d != 60) {
+        let (month, date) = (1 + day / 30, 1 + day % 30);
+        csv += &format!("2025-{:02}-{date:02},{}\n", month + if month > 1 { 1 } else { 0 }, 10 + day % 3);
+    }
+    let out = said_below(&trend(&["line", "-x", "date", "-y", "v", "--per", "day", "-w", "100"], &csv));
+    assert!(!out.contains("drawn straight across"), "{out}");
+    assert!(out.contains("gap"), "{out}");
+}
+
+#[test]
+fn an_asked_line_refuses_folds_and_sums_of_ratios() {
+    let (code, _, err) = trend_at("2030-06-15", &["line", "-x", "date", "--per", "weekday"], GAPPY);
+    assert_eq!(code, 2);
+    assert!(err.contains("trend heat"), "{err}");
+    let csv = "date,a,b\n2026-01-01,1,2\n2026-02-01,1,4\n";
+    let (code, _, err) =
+        trend_at("2030-06-15", &["line", "-x", "date", "-y", "a/b", "--per", "month", "--sum"], csv);
+    assert_eq!(code, 2);
+    assert!(err.contains("a ratio cannot be added up"), "{err}");
 }

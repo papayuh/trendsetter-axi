@@ -98,7 +98,7 @@ fn walks_curves_a_spike_and_few_values_keep_their_old_sentences() {
         assert!(!noisy(&values, range(&values)), "{name}");
         let said = head(&run(name, &csv_of(&[("v", &values)]), &[]));
         assert!(!said.contains("mean"), "{name}: {said}");
-        let old = ["ends at ", "rose ", "fell ", "ranged from "];
+        let old = ["ends at ", "rose ", "fell ", "ranged from ", "peaked at "];
         assert!(old.iter().any(|w| said.contains(w)), "{name}: {said}");
     }
 }

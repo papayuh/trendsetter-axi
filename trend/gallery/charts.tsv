@@ -25,6 +25,9 @@ commute	hist data/commute.csv -y minutes --title "Commute time" --unit min
 cars	scatter data/cars.csv -x weight_kg -y mpg --title "Weight and fuel economy"
 cars-origin	scatter data/cars.csv -x weight_kg -y mpg --by origin --title "Weight and fuel economy"
 ads	scatter data/ads.csv -x spend -y revenue --title "Ad spend and revenue" --unit $
+fit	fit data/ads.csv -x spend -y revenue --title "Ad spend and revenue" --unit $
+qq	qq data/commute.csv -y minutes --title "Commute time against a normal" --unit min
+overview	overview data/cars.csv
 clusters	scatter data/clusters.csv -x x -y y --title "Two clusters"
 commits	heat data/commits.csv -x hour -y weekday -z commits --title "Commits by hour"
 corr	heat data/corr.csv -x a -y b -z r --title "Correlation"
@@ -48,3 +51,5 @@ pnl	bar data/pnl.csv --title "Profit by month" --unit $
 cache	bar data/cache.csv -x size_mb --title "Hit rate by cache size" --unit %
 cache-split	hist data/req.jsonl -y ms --by cache --title "Response time by cache result" --unit ms
 cloud	line data/cloud.csv -x month -y usd --by service --overlay --title "Cloud cost by service" --unit $
+pairs	pairs data/homes.csv -y sqft,age_years,price_k --title "Homes: size, age and price"
+survival	survival data/drives.csv -x days -y failed --by model --title "Drives still running, by model" --unit days

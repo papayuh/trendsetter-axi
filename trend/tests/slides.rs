@@ -40,7 +40,7 @@ fn run(name: &str, csv: &str, args: &[&str]) -> String {
 fn a_slide_is_told_as_a_fall_and_a_rise_and_marked_at_both() {
     for seed in 1..=10 {
         let csv = data::slide(seed);
-        let out = run("slide", &csv, &[]);
+        let out = run("slide", &csv, &["--auto"]);
         // Under the title and the x range.
         let said = out.lines().skip(2).collect::<Vec<_>>().join(" ");
         assert!(said.starts_with("homes started fell "), "{out}");

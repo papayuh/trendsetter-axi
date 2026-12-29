@@ -467,7 +467,7 @@ fn the_turns_of_a_path_are_marked() {
     // sentence says when.
     let (marks, plain) = drawn(&curve(20, 80));
     assert_eq!(marks, ["20", "80"], "{plain}");
-    assert!(plain.contains("down to 20 at 20, up to 80 at 80"), "{plain}");
+    assert!(plain.contains("to 20 at 20, rose to 80 at 80 and ended at"), "{plain}");
 }
 
 /// A wave with one deep low and high room under it, on an axis from zero.

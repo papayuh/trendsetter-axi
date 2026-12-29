@@ -31,14 +31,14 @@ fn more_than_five_by_series_with_better_becomes_panels_and_lead_keeps_one_grey()
     }
     // Without --lead, >5 series with --better becomes small panels.
     let panels = trend_raw(
-        &["line", "-x", "step", "-y", "latency", "--by", "group", "--better", "lower", "--color", "never", "-w", "100"],
+        &["line", "--auto", "-x", "step", "-y", "latency", "--by", "group", "--better", "lower", "--color", "never", "-w", "100"],
         &csv,
     );
     assert!(flat(&panels).contains("7 series as panels"), "expected small panels for 7 series:\n{panels}");
 
     // With --lead, stays on one plot; leader keeps series colour and non-leading lines are grey (Tone::Quiet).
     let runs = trend_raw(
-        &["line", "-x", "step", "-y", "latency", "--by", "group", "--lead", "lowest", "--format", "runs", "-w", "100"],
+        &["line", "--auto", "-x", "step", "-y", "latency", "--by", "group", "--lead", "lowest", "--format", "runs", "-w", "100"],
         &csv,
     );
     assert!(!runs.contains("series as panels"), "--lead should stay on one plot:\n{runs}");

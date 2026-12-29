@@ -4,19 +4,21 @@
 use super::bar::{self, BarAsk, Order};
 use super::checks::{self, CheckSpec};
 use super::column::{self, ColumnSpec};
+use super::dist;
 use super::hist::{self, HistSpec};
 use super::pair::{self, How, PairSpec};
 use super::range::{self, RangeSpec, Source};
 use super::runs::{self, RunSpec};
 use super::split::{self, Groups, SplitSpec};
 use super::Options;
+use crate::cli::quote_arg;
 use crate::data::{id_name, without_ids, Kind, Table, Value};
 use crate::error::{Error, Result};
 use crate::frame::Frame;
 use crate::num::parse_number;
 
 /// Words that name a kind here.
-pub const KINDS: [&str; 4] = ["change", "range", "timeline", "checks"];
+pub const KINDS: [&str; 9] = ["change", "range", "timeline", "checks", "violin", "ridge", "box", "swarm", "ecdf"];
 
 /// What the command line was given.
 #[derive(Debug, Clone, Default)]
@@ -36,7 +38,7 @@ pub struct Asked<'a> {
     pub given_order: bool,
 }
 
-fn number_columns(table: &Table, skip: &[usize]) -> Vec<usize> {
+pub(super) fn number_columns(table: &Table, skip: &[usize]) -> Vec<usize> {
     (0..table.columns.len())
         .filter(|i| table.columns[*i].kind == Kind::Number && !skip.contains(i))
         .collect()
@@ -50,7 +52,7 @@ fn is_a_number_of(name: &str) -> bool {
 }
 
 /// Those of `columns` that no name marks as an id, all where none is left.
-fn not_ids(table: &Table, columns: Vec<usize>) -> Vec<usize> {
+pub(super) fn not_ids(table: &Table, columns: Vec<usize>) -> Vec<usize> {
     let kept: Vec<usize> = columns
         .iter()
         .copied()
@@ -357,6 +359,9 @@ fn place(table: &Table, column: usize) -> Option<f64> {
 }
 
 pub fn render(table: &Table, asked: &Asked, opts: &Options) -> Result<Frame> {
+    if dist::KINDS.contains(&asked.kind) {
+        return dist::chart(table, asked, opts);
+    }
     let percentiles = asked.ys.len() > 1 && asked.ys.iter().all(|&c| place(table, c).is_some());
     if asked.share && (asked.kind == "range" || (asked.kind == "bar" && percentiles)) {
         return Err(Error::new("--share does not apply to ranges").hint("drop --share"));
@@ -423,6 +428,11 @@ pub fn render(table: &Table, asked: &Asked, opts: &Options) -> Result<Frame> {
     }
     if ys.is_empty() {
         ys = not_ids(table, number_columns(table, &[name]));
+        if ys.len() == 2 && opts.combine == super::Combine::Auto && bar::repeats(table, name) {
+            let (a, b) = (quote_arg(&table.columns[ys[0]].name), quote_arg(&table.columns[ys[1]].name));
+            return Err(Error::new(format!("{}: several rows share a name, and no columns are named", asked.kind))
+                .hint(format!("name them: -y {a},{b} adds up the rows of a name, --mean averages them")));
+        }
     }
     let [mut a, mut b] = ys[..] else {
         return Err(Error::new(format!(
@@ -543,8 +553,20 @@ pub fn groups(table: &Table, x: Option<usize>, ys: &[usize]) -> Option<(Option<u
     let mut times = std::collections::HashMap::new();
     let mut pairs = std::collections::HashSet::new();
     for row in 0..table.row_count {
-        let time = table.columns[x].label(row)?;
-        if !pairs.insert((time.clone(), table.columns[by].label(row)?)) {
+        // Alike where [`Column::label`] is: a time to the minute, a day apart
+        // from its first minute. Text for each row is slow over many.
+        let time = match table.columns[x].values[row] {
+            Value::Time { ms, .. } => {
+                let day = ms.div_euclid(1000).rem_euclid(86_400) == 0;
+                (ms.div_euclid(60_000) as u64, day)
+            }
+            Value::Num(v) => (v.to_bits(), false),
+            _ => return None,
+        };
+        let Value::Text(group) = &table.columns[by].values[row] else {
+            return None;
+        };
+        if !pairs.insert((time, group.as_str())) {
             return None;
         }
         *times.entry(time).or_insert(0usize) += 1;

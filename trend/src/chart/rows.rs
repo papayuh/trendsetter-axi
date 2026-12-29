@@ -137,6 +137,54 @@ pub(super) fn names(names: &[String], width: usize, rest: usize, wrap: bool) -> 
     one_line(most)
 }
 
+/// Keep the usual short labels unless two become the same when drawn.
+/// Numbering all labels in that case keeps the key distinct from real names.
+pub(super) fn panel_labels(
+    names: &[String], cells: usize, opts: &Options, notes: &mut Vec<String>,
+) -> Vec<String> {
+    let short: Vec<_> = names.iter().map(|name| truncate(name, cells)).collect();
+    let mut seen = std::collections::HashSet::new();
+    if short.iter().all(|name| seen.insert(if opts.ascii { crate::frame::ascii(name) } else { name.clone() })) {
+        return short;
+    }
+    names.iter().enumerate().map(|(i, name)| {
+        let label = format!("[{}]", i + 1);
+        notes.push(format!("{label} = {}", key_name(name, opts.width, opts.ascii)));
+        label
+    }).collect()
+}
+
+/// A key keeps even a long unbroken word: `\` at a break continues the word.
+/// With `ascii`, letters it would lose are written as escapes.
+pub(super) fn key_name(name: &str, width: usize, ascii: bool) -> String {
+    let lost = |s: &str| ascii && crate::frame::ascii(s) != s;
+    if str_width(name) <= width && !lost(name) && !name.contains(['\\', '\t', '\n', '\r']) {
+        return name.to_string();
+    }
+    let mut out = String::new();
+    let mut run = 0;
+    for ch in name.chars() {
+        let plain = ch.to_string();
+        let text = if ch == '\\' || ch.is_control() || lost(&plain) {
+            ch.escape_default().to_string()
+        } else {
+            plain
+        };
+        if text == " " {
+            run = 0;
+        } else {
+            let cells = str_width(&text);
+            if run + cells > width.saturating_sub(1).max(10) {
+                out.push_str("\\ ");
+                run = 0;
+            }
+            run += cells;
+        }
+        out.push_str(&text);
+    }
+    out
+}
+
 /// The lines header parts or notes take.
 pub(super) fn lines(parts: &[String], width: usize) -> usize {
     wrap_notes(parts, width).len()

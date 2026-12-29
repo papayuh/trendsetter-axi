@@ -34,13 +34,13 @@ fn huge_times_ratios_format_compactly_in_summaries_and_change_charts() {
     assert!(out.contains("before → after"), "columns dropped:\n{out}");
 
     let line_csv = "d,v\n2026-01-01,1\n2026-01-02,1e50\n2026-01-03,1e100\n";
-    let (code, out, err) = run_csv(&["line", "--log", "-w", "60"], line_csv);
+    let (code, out, err) = run_csv(&["line", "--auto", "--log", "-w", "60"], line_csv);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("rose 1e100× from 1 to 1e100"), "summary dropped or uncompacted:\n{out}");
 
     // Existing < 1e6 ratios stay unchanged.
     let mid = "d,v\n2026-01-01,5\n2026-01-02,71\n";
-    let (code, out, err) = run_csv(&["line", "--style", "stroke", "-w", "60"], mid);
+    let (code, out, err) = run_csv(&["line", "--auto", "--style", "stroke", "-w", "60"], mid);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("14.2×"), "{out}");
 }

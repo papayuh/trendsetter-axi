@@ -264,7 +264,7 @@ pub fn format_value(v: f64) -> String {
     if a < 1000.0 {
         let sig = if exp >= 1 { 4 } else { 3 };
         let decimals = (sig - 1 - exp).max(0) as usize;
-        let s = format!("{v:.decimals$}");
+        let s = fixed(v, decimals);
         return group_thousands(trim_zeros(&s));
     }
     // Below a million every whole digit is written: a label that says 21,310
@@ -285,6 +285,21 @@ pub fn format_value(v: f64) -> String {
     let decimals = (3 - digits).max(0) as usize;
     let s = format!("{in_unit:.decimals$}");
     format!("{}{}", group_thousands(trim_zeros(&s)), SUFFIXES[j])
+}
+
+/// `v` with this many decimals, a half always rounded away from zero: a label
+/// and a sentence then say the same number.
+pub fn fixed(v: f64, decimals: usize) -> String {
+    format!("{:.decimals$}", v * (1.0 + 1e-13))
+}
+
+/// A number in a sentence or a column: whole ones in full, others with the
+/// digits [`format_value`] gives.
+pub fn short(v: f64) -> String {
+    match v.fract() == 0.0 || v.abs() >= 1e6 {
+        true => full_grouped(v.round()),
+        false => format_value(v),
+    }
 }
 
 /// `v` without the dust of binary sums: 10 significant digits, and never fewer

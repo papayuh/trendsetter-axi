@@ -20,7 +20,7 @@ fn run(args: &[&str]) -> String {
 
 #[test]
 fn the_sentence_says_how_many_and_that_the_date_is_the_first() {
-    let out = run(&["-w", "76"]);
+    let out = run(&["--auto", "-w", "76"]);
     assert!(out.contains("ranged from 83.3 to 85.4"), "{out}");
 }
 

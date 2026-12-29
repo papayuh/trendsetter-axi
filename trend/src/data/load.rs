@@ -1,11 +1,13 @@
 //! Format sniffing and file or stdin reading.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 use super::{build_column, csv, json, json::Json, log, unique_names, Raw, Table};
 use crate::error::{Error, Result};
+
+mod parquet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -28,35 +30,74 @@ fn by_extension(name: &str) -> Option<Format> {
 
 /// Read a file, or `reader` when `path` is `None` or `-`.
 pub fn read(path: Option<&str>, reader: &mut dyn Read) -> Result<Table> {
-    let (name, bytes) = match path {
-        Some(p) if p != "-" => {
-            let bytes = std::fs::read(p).map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => Error::new(format!("file not found: {p}"))
-                    .hint("check the path, or pipe the data in: cat data.csv | trend"),
-                _ => Error::new(format!("cannot read {p}: {e}"))
-                    .hint("pass a readable data file (CSV, TSV, JSON or JSON lines)"),
-            })?;
-            (p.to_string(), bytes)
-        }
-        _ => {
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).map_err(|e| {
-                Error::new(format!("cannot read stdin: {e}")).hint("pass a file instead")
-            })?;
-            ("stdin".to_string(), bytes)
-        }
+    let Some(name) = path.filter(|&p| p != "-") else {
+        return read_stream(reader, "stdin");
     };
+    let mut file = BufReader::new(std::fs::File::open(name).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Error::new(format!("file not found: {name}"))
+            .hint("check the path, or pipe the data in: cat data.csv | trend"),
+        _ => Error::new(format!("cannot read {name}: {e}")),
+    })?);
+    if file.fill_buf().map_err(|e| Error::new(format!("cannot read {name}: {e}")))?.starts_with(b"PAR1") {
+        // The decoder can seek directly to row groups without buffering the file.
+        return parquet::read(file.into_inner(), name);
+    }
+    read_stream(&mut file, name)
+}
+
+fn read_stream(reader: &mut dyn Read, name: &str) -> Result<Table> {
+    // Read the magic even when a pipe supplies fewer than four bytes at a time.
+    let mut prefix = Vec::with_capacity(4);
+    let read_error = |e| Error::new(format!("cannot read {name}: {e}"));
+    reader.take(4).read_to_end(&mut prefix).map_err(read_error)?;
+    let mut bytes = Vec::new();
+    let mut stream = prefix.as_slice().chain(reader);
+    let format_name = if prefix.starts_with(&[0x1f, 0x8b]) {
+        flate2::read::MultiGzDecoder::new(stream).read_to_end(&mut bytes)
+            .map_err(|e| Error::new(format!("cannot decompress gzip {name}: {e}")))?;
+        if name.to_ascii_lowercase().ends_with(".gz") { &name[..name.len() - 3] } else { name }
+    } else {
+        stream.read_to_end(&mut bytes).map_err(read_error)?;
+        name
+    };
+    if bytes.starts_with(b"PAR1") {
+        return parquet::read(bytes::Bytes::from(bytes), name);
+    }
+    let mut table = text_bytes(bytes, format_name)?;
+    table.source_name = name.to_string();
+    Ok(table)
+}
+
+fn text_bytes(bytes: Vec<u8>, name: &str) -> Result<Table> {
+    let extension = Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let unsupported = [(b"SQLite format 3\0".as_slice(), "SQLite"), (b"PK\x03\x04", "ZIP/Excel"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "Excel"), (b"ARROW1", "Arrow IPC"),
+        (b"PARE", "encrypted Parquet"), (b"BZh", "bzip2"), (b"\xfd7zXZ\0", "XZ")];
+    if let Some((_, format)) = unsupported.iter().find(|(magic, _)| bytes.starts_with(magic)) {
+        return Err(Error::new(format!("cannot read {name}: {format} is not supported")));
+    }
+    match extension.as_str() {
+        "parquet" | "pq" => return Err(Error::new(format!("cannot read {name}: missing Parquet signature"))),
+        "gz" => return Err(Error::new(format!("cannot read {name}: missing gzip signature"))),
+        "xlsx" | "xls" | "sqlite" | "db" | "arrow" | "feather" | "zip" => {
+            return Err(Error::new(format!("cannot read {name}: .{extension} is not supported")));
+        }
+        _ => {}
+    }
     if bytes.starts_with(&[0xFF, 0xFE]) {
-        return parse_str(&decode_utf16(&bytes[2..], true), &name);
+        return parse_str(&decode_utf16(&bytes[2..], true), name);
     }
     if bytes.starts_with(&[0xFE, 0xFF]) {
-        return parse_str(&decode_utf16(&bytes[2..], false), &name);
+        return parse_str(&decode_utf16(&bytes[2..], false), name);
+    }
+    if bytes.contains(&0) {
+        return Err(Error::new(format!("cannot read {name}: unrecognized binary data")));
     }
     match String::from_utf8(bytes) {
-        Ok(text) => parse_str(&text, &name),
+        Ok(text) => parse_str(&text, name),
         Err(e) => {
             let text = String::from_utf8_lossy(e.as_bytes()).into_owned();
-            let mut table = parse_str(&text, &name)?;
+            let mut table = parse_str(&text, name)?;
             table
                 .notes
                 .push("bytes that are not UTF-8 were replaced".to_string());
@@ -847,12 +888,18 @@ fn from_delimited(text: &str, name: &str, delimiter: char) -> Result<Table> {
                 fields: vec!["date".to_string()],
                 line: 0,
             };
-        } else if at == 0 || !words(&records[at]) || !rest {
-            return Err(Error::new(format!("{name} has no header row"))
-                .hint("add a first line that names the columns, such as: date,value"));
-        } else {
+        } else if at > 0 && words(&records[at]) && rest {
             notes.push("column names read from the last line".to_string());
             header = records.remove(at);
+        } else if name == "stdin" && records.iter().all(|r| {
+            r.fields.len() == width && r.fields.iter().all(|f| {
+                crate::num::parse_number(f).is_some() || matches!(Raw::from_text(f), Raw::Missing)
+            })
+        }) {
+            header = csv::Record { fields: (1..=width).map(|i| i.to_string()).collect(), line: 0 };
+        } else {
+            return Err(Error::new(format!("{name} has no header row"))
+                .hint("add a first line that names the columns, such as: date,value"));
         }
     } else {
         header = records.remove(0);
@@ -1442,6 +1489,25 @@ fn from_records(items: &[Json], source: &str) -> Result<Table> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn binary_formats_and_gzip_are_detected_by_content() {
+        let parquet = include_bytes!("../../tests/data/flat.parquet");
+        let table = super::read(None, &mut parquet.as_slice()).unwrap();
+        assert_eq!(table.row_count, 3);
+        assert_eq!(table.columns[0].kind, crate::data::Kind::Time);
+        assert_eq!(table.columns[0].label(0).as_deref(), Some("2026-01-01"));
+        assert_eq!(table.columns[1].label(1).as_deref(), Some("JFK"));
+        assert_eq!(table.columns[2].values[1], crate::data::Value::Num(-4.0));
+        assert_eq!(table.columns[2].values[2], crate::data::Value::Null);
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut zip, b"day\tvalue\n2026-01-01\t4\n2026-01-02\t9\n").unwrap();
+        let zip = zip.finish().unwrap();
+        assert_eq!(super::read(None, &mut zip.as_slice()).unwrap().row_count, 2);
+        assert!(super::read(None, &mut &zip[..zip.len() - 1]).is_err());
+        assert!(super::read(None, &mut b"PAR1broken".as_slice()).is_err());
+        assert!(super::read(None, &mut b"SQLite format 3\0".as_slice()).is_err());
+    }
+
     use super::super::{Kind, Value};
     use super::*;
 

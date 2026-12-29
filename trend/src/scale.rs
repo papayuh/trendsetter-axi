@@ -114,8 +114,8 @@ fn usable_range(min: f64, max: f64) -> (f64, f64) {
     (min, max)
 }
 
-/// The largest `k` with `value(k) <= x`.
-fn floor_step(x: f64, units: i64, exp: i32) -> i64 {
+/// The largest `k` with `k * units * 10^exp <= x`.
+pub(crate) fn floor_step(x: f64, units: i64, exp: i32) -> i64 {
     let mut k = (x / scaled(units, exp)).floor() as i64;
     if scaled((k + 1) * units, exp) <= x {
         k += 1;

@@ -133,7 +133,7 @@ fn tops(frame: &Frame) -> Vec<Option<usize>> {
 
 #[test]
 fn the_nile_is_told_by_its_change_in_1899() {
-    let out = run("nile", &nile(), &["-w", "100", "--color", "never", "--stats"]);
+    let out = run("nile", &nile(), &["--auto", "-w", "100", "--color", "never", "--stats"]);
     let said: Vec<&str> = out.split_whitespace().collect();
     let said = said.join(" ");
     let (before, after) = (mean(&NILE[..CHANGE]), mean(&NILE[CHANGE..]));
@@ -152,7 +152,7 @@ fn the_nile_is_told_by_its_change_in_1899() {
 #[test]
 fn a_rise_is_said_to_be_higher_and_means_below_zero_get_no_percent() {
     let turned: Vec<f64> = NILE.iter().map(|v| -v).collect();
-    let out = run("turned", &numbered(&turned), &["-w", "100", "--stats"]);
+    let out = run("turned", &numbered(&turned), &["--auto", "-w", "100", "--stats"]);
     let said: Vec<&str> = out.split_whitespace().collect();
     let said = said.join(" ");
     assert!(said.contains(" before 28 and "), "{out}");
@@ -161,7 +161,7 @@ fn a_rise_is_said_to_be_higher_and_means_below_zero_get_no_percent() {
     assert!(said.contains("-850 from then on rise: "), "{out}");
     assert!(said.contains("−850 from then on"), "{out}");
     let back: Vec<f64> = NILE.iter().rev().copied().collect();
-    let out = run("back", &numbered(&back), &["-w", "100"]);
+    let out = run("back", &numbered(&back), &["--auto", "-w", "100"]);
     let said: Vec<&str> = out.split_whitespace().collect();
     let said = said.join(" ");
     let percent = (mean(&NILE[..CHANGE]) / mean(&NILE[CHANGE..]) - 1.0) * 100.0;

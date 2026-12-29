@@ -271,8 +271,18 @@ fn check_marks(c: &Case, frame: &Frame) {
                     && (j as f64 + 0.5 - py).abs() <= 0.5 + 1e-6
             })
         });
+        // Where one of several lines stamps its mark, the mark stands for the
+        // dots of that cell.
+        let rows = plot.y_scale.marks.rows();
+        let stamped = c.series.len() > 1
+            && near(px).any(|i| {
+                near(py).any(|j| {
+                    let cell = grid.get(plot.y - 1 + j / rows).and_then(|r| r.get(plot.x + i / 2));
+                    cell.is_some_and(|ch| "ox#@%&=$*^~".contains(*ch))
+                })
+            });
         assert!(
-            found,
+            found || stamped,
             "no dot for ({x}, {y}) at dot ({px}, {py})\n{}\n{plain}",
             c.context()
         );

@@ -314,12 +314,12 @@ fn zero_value_has_a_label_and_no_bar() {
 }
 
 #[test]
-fn duplicate_names_are_summed() {
+fn duplicate_names_are_averaged() {
     let (plain, bars) = read("name,v\na,1\nb,5\na,2\n", false, 80);
     assert_eq!(bars.len(), 2);
-    assert_eq!([bars[0].1, bars[1].1], [5.0, 3.0]);
+    assert_eq!([bars[0].1, bars[1].1], [5.0, 1.5]);
     assert!(
-        plain.ends_with("\n\neach bar is the total of 1 to 2 rows: more rows make a longer bar\n"),
+        plain.ends_with("\n\neach bar is the mean of 1 to 2 rows; --sum adds them up\n"),
         "{plain}"
     );
 }
@@ -589,7 +589,7 @@ fn cli_errors() {
     fails(
         &["bar", "-y", "v"],
         "name,v\na,1\nb,lots\n",
-        "trend: column 'v' is not numeric\n  row 2 (line 3): 'lots'\n  leave the cell empty for a gap",
+        "trend: column 'v' is not numeric\n  row 2 (line 3): 'lots'\n  leave the cell empty for a gap\n  or name what stands for missing: --na VALUE",
     );
     fails(
         &["bar", "-y", "v"],
@@ -605,11 +605,6 @@ fn cli_errors() {
         &["bar", "--log"],
         "name,v\na,1\n",
         "trend: --log works with line, scatter and hist charts only\n  drop --log, or use trend line",
-    );
-    fails(
-        &["bar", "-x", "name", "--by", "kind"],
-        "name,kind,v\na,k,1\n",
-        "trend: --by does not split a bar chart\n  drop --by, or use trend line",
     );
 }
 

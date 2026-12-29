@@ -1,0 +1,10 @@
+name: trendsetter
+version: 0.2.0
+description: Draws coloured charts from data files or worked-out rows, shown as pictures in the chat.
+author: papayuh
+license: MIT
+provides_tools:
+  - chart
+provides_hooks:
+  - pre_llm_call
+  - transform_llm_output

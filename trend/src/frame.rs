@@ -72,10 +72,10 @@ pub struct Frame {
 }
 
 /// Cells side by side that print alike.
-struct Run {
-    style: Style,
-    under: bool,
-    text: String,
+pub(crate) struct Run {
+    pub(crate) style: Style,
+    pub(crate) under: bool,
+    pub(crate) text: String,
 }
 
 impl Frame {
@@ -137,7 +137,7 @@ impl Frame {
         }
     }
 
-    fn visible(cell: &Cell, surface: Surface) -> Option<char> {
+    pub(crate) fn visible(cell: &Cell, surface: Surface) -> Option<char> {
         let rule = matches!(cell.role, Role::Rule | Role::ZeroRule);
         // With colour, a heat cell's shade glyph gives way to its background.
         let shade = matches!(cell.role, Role::HeatCell(_)) && SHADES.contains(&cell.ch);
@@ -149,6 +149,8 @@ impl Frame {
             || (surface == Surface::Colour && (shade || solid))
         {
             Some(' ')
+        } else if let (Surface::Plain, Some(ch)) = (surface, cell.plain) {
+            Some(ch)
         } else {
             Some(cell.ch)
         }
@@ -157,7 +159,7 @@ impl Frame {
 
     /// The styled runs of one row. Trailing blanks are removed, unless they
     /// are painted card.
-    fn runs(&self, row: usize, surface: Surface) -> Vec<Run> {
+    pub(crate) fn runs(&self, row: usize, surface: Surface) -> Vec<Run> {
         let cells = self.canvas.row(row);
         let card = surface == Surface::Colour && self.surface == Surface::Colour;
         let end = if card {
@@ -339,6 +341,7 @@ pub fn ascii(text: &str) -> String {
         }
         out.push(match chars[i] {
             '▁' | '▂' | '▎' | '▏' => '.',
+            '▔' => '\'',
             '\u{2580}'..='\u{259f}' => '#',
             '\u{2801}'..='\u{28ff}' => '*',
             '\u{2800}' => ' ',

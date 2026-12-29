@@ -448,7 +448,7 @@ pub(super) struct Shown {
 
 /// What the columns of the series of a plot show.
 pub(super) fn shown(series: &[Series], x: &XScale, y: &YScale, rule: Rule) -> Shown {
-    let through = |one: &Series| rule == Rule::Median && !one.noisy;
+    let through = |one: &Series| rule == Rule::Median && one.through();
     if series.iter().all(through) {
         return Shown { through: true, ..Shown::default() };
     }
@@ -714,7 +714,7 @@ fn steps(series: &Series, x: &XScale, y: &YScale, averaged: bool) -> Vec<Option<
     }
     // A calm series on the rows runs through every value: a column goes from
     // the highest to the lowest of its values and leaves on its last one.
-    let through = !averaged && !series.noisy;
+    let through = !averaged && series.through();
     let buckets = if through { columns_of(series, x, y) } else { Vec::new() };
     let mut left_at = None;
     (0..cells)
@@ -784,7 +784,7 @@ pub(super) fn farthest(series: &[Series], x: &XScale, y: &YScale, stands: Stands
                         None => 0.0,
                     },
                     Stands::Rows => {
-                        let at = if one.noisy { pick } else { p };
+                        let at = if one.through() { p } else { pick };
                         (text_row(at, y) as f64 * ROW + MIDDLE - height(p)).abs()
                     }
                     // A tick is the bottom edge of its row here.
@@ -1148,6 +1148,22 @@ pub(super) fn stroke_cells(
     joined: bool,
     fine: bool,
 ) -> Vec<Vec<Option<Stroke>>> {
+    cells_and_spans(series, x, y, joined, fine).0
+}
+
+/// The first and last row each series inks in each column.
+pub(super) type Spans = Vec<Vec<Option<(usize, usize)>>>;
+
+/// [`stroke_cells`], and the spans of strokes on the rows, hidden ones too.
+/// No spans for `fine` strokes.
+fn cells_and_spans(
+    series: &[Series],
+    x: &XScale,
+    y: &YScale,
+    joined: bool,
+    fine: bool,
+) -> (Vec<Vec<Option<Stroke>>>, Spans) {
+    let mut spans: Spans = vec![Vec::new(); series.len()];
     let mut cells: Vec<Vec<Option<Stroke>>> = vec![vec![None; x.cells]; y.rows()];
     let fitted = if fine { fits(series, x, y) } else { Vec::new() };
     for (index, one) in series.iter().enumerate().rev() {
@@ -1191,7 +1207,9 @@ pub(super) fn stroke_cells(
             }
             continue;
         }
-        for (c, step) in steps(one, x, y, false).into_iter().enumerate() {
+        let steps = steps(one, x, y, false);
+        spans[index] = steps.iter().map(|s| s.as_ref().map(|s| s.span)).collect();
+        for (c, step) in steps.into_iter().enumerate() {
             let Some(step) = step else {
                 continue;
             };
@@ -1213,7 +1231,7 @@ pub(super) fn stroke_cells(
             }
         }
     }
-    cells
+    (cells, spans)
 }
 
 /// Whether the strokes of a plot are placed inside their rows. Not when several
@@ -1222,6 +1240,7 @@ pub(super) fn stroke_cells(
 /// rather have one connected line on the rows.
 pub(super) fn fine_strokes(series: &[Series], x: &XScale, y: &YScale, colour: bool) -> bool {
     (colour || series.len() == 1)
+        && !series.iter().any(|one| one.joined)
         && series.iter().all(|one| one.noisy || !tall(one, x, y))
         // Pieces inside the rows would leave a spike apart from its line.
         && series.iter().all(|one| !shares_dot_columns(one, x) || far_off(one, x).is_empty())
@@ -1301,7 +1320,9 @@ pub(super) fn holes(series: &Series, x: &XScale) -> Vec<(f64, f64)> {
     let seen = |&(a, b): &(f64, f64)| x.dot(b) > x.dot(a) + SEEN;
     let short = stretches.iter().filter(|s| !long(s) && seen(s)).count();
     let loose = short > 1 && short * 4 >= values;
-    stretches.retain(|s| long(s) || (!loose && seen(s)));
+    if !series.every_gap {
+        stretches.retain(|s| long(s) || (!loose && seen(s)));
+    }
     stretches
 }
 
@@ -1742,8 +1763,9 @@ pub(super) fn strokes(
     y: &YScale,
     (left, top): (usize, usize),
     colour: bool,
-) {
-    for (row, cells) in stroke_cells(series, x, y, colour, fine_strokes(series, x, y, colour)).iter().enumerate() {
+) -> Spans {
+    let (cells, spans) = cells_and_spans(series, x, y, colour, fine_strokes(series, x, y, colour));
+    for (row, cells) in cells.iter().enumerate() {
         let rule = rule_tone(y, row);
         for (c, cell) in cells.iter().enumerate() {
             let (ch, role, owner) = match cell {
@@ -1765,6 +1787,7 @@ pub(super) fn strokes(
             canvas.put(left + c, top + row, ch, role, owner);
         }
     }
+    spans
 }
 
 #[cfg(test)]

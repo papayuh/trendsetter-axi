@@ -47,7 +47,7 @@ fn thirty_day_spacing_never_calls_rows_weeks_and_reports_below_axis() {
         };
         csv.push_str(&format!("{day},{v:.2}\n"));
     }
-    let out = trend(&["line", "-x", "date", "-y", "rate", "--unit", "%", "-w", "110"], &csv);
+    let out = trend(&["line", "--auto", "-x", "date", "-y", "rate", "--unit", "%", "-w", "110"], &csv);
     let f = flat(&out);
     assert!(!f.contains("week"), "30-day rows falsely called weeks:\n{out}");
     assert!(f.contains("rows"), "expected 'rows' for 30-day spacing:\n{out}");
@@ -76,7 +76,7 @@ fn true_weekly_spacing_still_says_weeks() {
         let noise = ((i * 31) % 17) as f64 - 8.0;
         csv.push_str(&format!("{day},{:.1}\n", 100.0 + (i as f64) * 0.4 + noise));
     }
-    let out = trend(&["line", "-x", "date", "-y", "val", "-w", "110"], &csv);
+    let out = trend(&["line", "--auto", "-x", "date", "-y", "val", "-w", "110"], &csv);
     assert!(flat(&out).contains("weeks"), "true 7-day spacing should keep 'weeks':\n{out}");
 }
 
@@ -90,7 +90,7 @@ fn daily_outliers_strictly_above_axis_say_above_not_lowest() {
         let v = if i % 30 == 10 { 82.0 + (i % 3) as f64 } else { base };
         csv.push_str(&format!("{day},{v:.1}\n"));
     }
-    let out = trend(&["line", "-x", "date", "-y", "bpm", "--unit", "bpm", "-w", "110"], &csv);
+    let out = trend(&["line", "--auto", "-x", "date", "-y", "bpm", "--unit", "bpm", "-w", "110"], &csv);
     let f = flat(&out);
     assert!(f.contains("single days lie above the axis") && f.contains("up to"), "expected above-axis note:\n{out}");
     assert!(!f.contains("lie outside the axis (lowest"), "should not say lowest when all are above:\n{out}");
@@ -110,7 +110,7 @@ fn daily_outliers_both_below_and_above_say_outside_lowest_highest() {
         };
         csv.push_str(&format!("{day},{v:.1}\n"));
     }
-    let out = trend(&["line", "-x", "date", "-y", "bpm", "--unit", "bpm", "-w", "110"], &csv);
+    let out = trend(&["line", "--auto", "-x", "date", "-y", "bpm", "--unit", "bpm", "-w", "110"], &csv);
     let f = flat(&out);
     assert!(f.contains("single days lie outside the axis (lowest") && f.contains("highest"), "{out}");
 }

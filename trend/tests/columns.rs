@@ -220,7 +220,7 @@ fn what_is_drawn_for_a_short_series_nobody_named_a_kind_for() {
         target: None,
     };
     let plain = chart(&table, &ask, &at_width(40)).unwrap().to_plain();
-    assert!(plain.contains("16384") && plain.contains("up at every step"), "{plain}");
+    assert!(plain.contains("16384") && plain.contains("rose at every step"), "{plain}");
     // Far from zero, columns would all look alike.
     assert_eq!(short("month,p\n2026-01,101\n2026-02,102\n2026-03,103\n2026-04,99\n", 80), None);
     // Several series are lines.

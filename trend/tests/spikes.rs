@@ -72,7 +72,7 @@ fn the_only_spike_is_told_marked_and_reached_by_the_line() {
     // A daily sawtooth from 60 to 85, and one reading of 97 low on it.
     let saw = |i: usize| 60.0 + 25.0 * (i % 288) as f64 / 288.0 + noise(i);
     let csv = readings(2012, 5, Some((1200, 97.0)), saw);
-    let out = run(&["line", "--color", "never", "--better", "lower"], &csv);
+    let out = run(&["line", "--auto", "--color", "never", "--better", "lower"], &csv);
     assert!(out.contains("peaked at 97 on Dec 5, 04:00; otherwise 59"), "{out}");
     assert!(out.contains(", no clear trend"), "{out}");
     assert!(!out.contains(" 0 ·"), "an axis from zero: {out}");
@@ -80,7 +80,7 @@ fn the_only_spike_is_told_marked_and_reached_by_the_line() {
     assert!(!out.contains("worse") && !out.contains("mean of each"), "{out}");
     // One far value among many that jump: the coloured line goes all the way.
     let csv = readings(1500, 10, Some((903, 480.0)), |i| 240.0 + 40.0 * noise(i));
-    let out = run(&["line", "--color", "always", "--theme", "ember"], &csv);
+    let out = run(&["line", "--auto", "--color", "always", "--theme", "ember"], &csv);
     assert_eq!(strokes(&out), 1, "{}", bare(&out));
 }
 
@@ -157,7 +157,7 @@ fn a_mean_is_rounded_once() {
 fn one_stray_value_inside_the_range_is_not_hidden_in_daily_means() {
     // A slow rise from 200 to 220, and one reading of 201 late on it.
     let csv = readings(1500, 10, Some((1100, 201.0)), |i| 200.0 + i as f64 / 75.0 + noise(i));
-    let out = run(&["line", "--color", "always", "--theme", "ember"], &csv);
+    let out = run(&["line", "--auto", "--color", "always", "--theme", "ember"], &csv);
     assert!(!bare(&out).contains("mean of each"), "{}", bare(&out));
     assert!(upright(&out, 6) >= 1, "{}", bare(&out));
 }
@@ -170,12 +170,12 @@ fn a_spike_of_several_readings_is_one_thick_stroke_from_the_line() {
         _ => 58.0 + 25.0 * (i % 288) as f64 / 288.0 + 3.0 * noise(i),
     };
     let csv = readings(2012, 5, None, saw);
-    let out = run(&["line", "--unit", "%", "--color", "always", "--theme", "ember"], &csv);
+    let out = run(&["line", "--auto", "--unit", "%", "--color", "always", "--theme", "ember"], &csv);
     assert!(bare(&out).contains("mem used peaked at 9"), "{}", bare(&out));
     assert!(!bare(&out).contains(" 0% "), "{}", bare(&out));
     assert_eq!(strokes(&out), 1, "{}", bare(&out));
     // Plain text: the line itself goes up to it and comes back.
-    let out = run(&["line", "--unit", "%", "--color", "never"], &csv);
+    let out = run(&["line", "--auto", "--unit", "%", "--color", "never"], &csv);
     assert!(out.lines().filter(|l| l.contains("││")).count() >= 4, "{out}");
 }
 

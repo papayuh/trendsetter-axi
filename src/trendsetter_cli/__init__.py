@@ -9,7 +9,7 @@ from .compact import CompactResult as CompactResult, render_compact as render_co
 from .display import (DisplayPreferences as DisplayPreferences, Surface as Surface, Scalar as Scalar,
                       Presentation as Presentation, present as present, resolve_preferences as resolve_preferences)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def from_figure(fig):

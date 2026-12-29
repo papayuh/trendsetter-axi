@@ -108,12 +108,13 @@ pack('trendsetter-cli', dir => {
 
 pack('pi-trendsetter', dir => {
   copy(dir, 'pi/trend.ts', 'trend.ts')
+  copy(dir, 'pi/live.ts', 'live.ts')
   copy(dir, 'packaging/pi/README.md', 'README.md')
   copy(dir, 'packaging/pi/CHANGELOG.md', 'CHANGELOG.md')
   return {
     description: 'Terminal charts for Pi: one chart tool, drawn in colour under its call',
     keywords: ['pi-package', 'chart', 'terminal', 'csv', 'json', 'plot'],
-    files: ['trend.ts', 'CHANGELOG.md'],
+    files: ['trend.ts', 'live.ts', 'CHANGELOG.md'],
     pi: {
       extensions: ['./trend.ts'],
       image: 'https://raw.githubusercontent.com/papayuh/trendsetter-cli/main/docs/pi-line.png',

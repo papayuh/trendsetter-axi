@@ -21,7 +21,9 @@ fn csv_of(points: &[Point]) -> String {
     let mut csv = String::from("a,b,g\n");
     for &(x, y, g) in points {
         let text = |v: Option<f64>| v.map_or(String::new(), |v| v.to_string());
-        csv.push_str(&format!("{},{},group{g}\n", text(x), text(y)));
+        // Names without an order of their own.
+        let name = ["oak", "ash", "elm", "fir", "yew", "bay"].get(g).map_or(format!("tree {}", (b'a' + g as u8) as char), |n| n.to_string());
+        csv.push_str(&format!("{},{},{name}\n", text(x), text(y)));
     }
     csv
 }
@@ -70,6 +72,8 @@ fn check(points: &[Point], frame: &Frame, meta: &ScatterMeta, options: &Options,
             } else if dotted && ('\u{2801}'..='\u{28ff}').contains(&glyph) {
                 lit.insert((cx, cy));
                 assert_eq!(meta.counts[cy * meta.w + cx], 1, "{context}");
+            } else if !meta.groups.is_empty() && "ox+*#@%&=$^~:?".contains(glyph) {
+                lit.insert((cx, cy));
             } else if "·•●".contains(glyph) {
                 lit.insert((cx, cy));
                 let count = meta.counts[cy * meta.w + cx];
@@ -320,8 +324,9 @@ fn a_cell_takes_the_group_with_fewest_points_in_all() {
         let cell = frame.canvas.get(meta.x + cx, meta.y + cy);
         assert_eq!(cell.role, Role::Mark);
         let plain = frame.to_plain();
-        assert!(plain.contains("\n▪ group0  ▪ group1\n\n"), "{plain}");
-        assert!(plain.replace('\n', " ").contains("groups differ by colour only"), "{plain}");
+        assert!(plain.contains("\no oak  x ash\n\n"), "{plain}");
+        assert!(plain.replace('\n', " ").contains("? is a cell with points of more than one group"), "{plain}");
+        assert_eq!(cell.ch, '?', "{plain}");
         cell.series
     };
     // Three points each in all: the earlier group, though the other has more
@@ -395,11 +400,11 @@ fn the_key_runs_from_the_largest_group() {
     let options = Options::default();
     let (frame, meta) = draw(&points, true, &options);
     check(&points, &frame, &meta, &options, "order");
-    assert_eq!(meta.groups, ["group2", "group1", "group0"]);
+    assert_eq!(meta.groups, ["elm", "ash", "oak"]);
     assert!(meta.tones.is_empty());
     assert!(frame
         .to_plain()
-        .contains("\n▪ group2  ▪ group1  ▪ group0\n"));
+        .contains("\no elm  x ash  + oak\n"));
 }
 
 #[test]
@@ -477,10 +482,11 @@ fn groups_past_eight_are_noted_and_missing_rows_counted() {
     let (frame, meta) = draw(&points, true, &options);
     check(&points, &frame, &meta, &options, "groups");
     let plain = frame.to_plain();
-    assert!(
-        plain.replace('\n', " ").contains("groups past 8 are grey"),
-        "{plain}"
-    );
+    let colour = Options { surface: Surface::Colour, ..Options::default() };
+    let shown = draw(&points, true, &colour).0.to_plain();
+    assert!(shown.split_whitespace().collect::<Vec<_>>().join(" ").contains("○ groups have the colours of ▪ groups, with hollow dots"), "{shown}");
+    assert!(!shown.contains("grey"), "{shown}");
+    assert!(!plain.contains("grey"), "{plain}");
     assert!(
         plain
             .replace('\n', " ")
@@ -566,8 +572,8 @@ fn stats_give_ranges_correlation_and_groups() {
             "n=3 r=-0.866698",
             "a: min=1 max=3",
             "b: min=-2 max=1,500.25",
-            "group1: n=2",
-            "group0: n=1",
+            "ash: n=2",
+            "oak: n=1",
             "max b=1,500.25 at a=1",
             "min b=-2 at a=3",
             "max a=3 at b=-2",
@@ -620,4 +626,80 @@ fn a_mark_is_in_the_row_of_the_nearest_tick() {
         assert!(rows.contains(&row), "row {row} of {rows:?}\n{}", frame.to_plain());
     }
     assert_eq!(rows.len(), 4, "{}", frame.to_plain());
+}
+
+/// Twelve countries, seven with no region, and one region that is named
+/// `(none)`.
+fn countries() -> String {
+    let mut csv = String::from("country,region,gdp,life_expectancy\n");
+    for i in 0..12 {
+        let region = match i {
+            0..=6 => "",
+            7 => "(none)",
+            _ => "Europe",
+        };
+        csv.push_str(&format!("c{i},{region},{},{}\n", 1000 + 500 * i, 60 + i));
+    }
+    csv
+}
+
+#[test]
+fn a_blank_group_is_counted_and_stays_apart_from_one_named_none() {
+    let data = countries();
+    for flag in ["--by", "--facet"] {
+        let out = plain_cli(&["scatter", "-x", "gdp", "-y", "life_expectancy", flag, "region", "--stats", "-w", "100"], &data);
+        assert!(out.contains("7 countries have no region"), "{out}");
+        assert!(out.contains("(no region): n=7") || flag == "--facet" && out.contains("(no region)"), "{out}");
+        assert!(out.contains("(none)"), "{out}");
+    }
+    // Without a column that says what a row is, they are rows.
+    let rows = data.replace("country,", "code,");
+    let out = plain_cli(&["scatter", "-x", "gdp", "-y", "life_expectancy", "--by", "region"], &rows);
+    assert!(out.contains("7 rows have no region"), "{out}");
+    // A row that is not plotted is not counted.
+    let gap = data.replace("c0,,1000,60", "c0,,1000,");
+    let out = plain_cli(&["scatter", "-x", "gdp", "-y", "life_expectancy", "--by", "region"], &gap);
+    assert!(out.contains("6 countries have no region"), "{out}");
+}
+
+#[test]
+fn a_default_title_reads_as_words_and_a_given_one_wins() {
+    let data = countries();
+    let args = ["scatter", "-x", "gdp", "-y", "life_expectancy"];
+    let out = plain_cli(&args, &data);
+    assert!(out.starts_with("life expectancy against gdp\n"), "{out}");
+    let out = plain_cli(&[&args[..], &["--title", "who_lives", "--unit", "years"]].concat(), &data);
+    assert!(out.starts_with("who_lives\n"), "{out}");
+    assert!(out.contains("years"), "{out}");
+}
+
+#[test]
+fn seven_groups_have_a_keyed_mark_each_in_plain_and_ascii() {
+    // One point a group, far apart, and two groups on one more spot.
+    let mut points: Vec<Point> = Vec::new();
+    for g in 0..7 {
+        for i in 0..(9 - g) {
+            points.push((Some((g * 14) as f64), Some((g * 14 + i / 8) as f64), g));
+        }
+    }
+    points.extend([(Some(84.0), Some(0.0), 0), (Some(84.0), Some(0.0), 1)]);
+    for width in [48, 80] {
+        let options = Options { width, ..Options::default() };
+        let (frame, meta) = draw(&points, true, &options);
+        check(&points, &frame, &meta, &options, "seven groups");
+        let plain = frame.to_plain();
+        for out in [plain.clone(), trend::frame::ascii(&plain)] {
+            let body: String = grid(&out)
+                .iter()
+                .skip(meta.y)
+                .take(meta.h)
+                .flat_map(|row| row.iter().skip(meta.x))
+                .collect();
+            for (mark, name) in "ox+*#@%".chars().zip(["oak", "ash", "elm", "fir", "yew", "bay", "tree g"]) {
+                assert!(out.contains(&format!("{mark} {name}")), "{out}");
+                assert!(body.contains(mark), "{mark} at {width}: {out}");
+            }
+            assert!(body.contains('?'), "{out}");
+        }
+    }
 }

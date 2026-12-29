@@ -75,9 +75,18 @@ fn file_errors() {
     );
     fails(
         &[],
-        Some("1,2\n3,4\n"),
+        Some("1,2\n3,oops\n"),
         "trend: stdin has no header row\n  add a first line that names the columns, such as: date,value",
     );
+}
+
+#[test]
+fn numeric_stdin_keeps_its_first_row() {
+    let table = trend::data::load::read(None, &mut "1,10\n2,20\n3,30\n".as_bytes()).unwrap();
+    assert_eq!(table.row_count, 3);
+    assert_eq!(table.columns[0].name, "1");
+    assert_eq!(table.columns[1].name, "2");
+    assert_eq!(table.columns[1].label(0).as_deref(), Some("10"));
 }
 
 #[test]
@@ -101,7 +110,7 @@ fn column_errors() {
     fails(
         &["-y", "sales"],
         Some(bad),
-        "trend: column 'sales' is not numeric\n  row 2 (line 3): 'oops'\n  row 3 (line 4): 'n.a.'\n  row 4 (line 5): '?'\n  leave the cell empty for a gap",
+        "trend: column 'sales' is not numeric\n  row 2 (line 3): 'oops'\n  row 3 (line 4): 'n.a.'\n  row 4 (line 5): '?'\n  leave the cell empty for a gap\n  or name what stands for missing: --na VALUE",
     );
     fails(
         &["--by", "date", "-y", "revenue,cost"],
@@ -172,7 +181,7 @@ fn flag_errors() {
     fails(
         &["lines", "f.csv"],
         None,
-        "trend: unknown chart kind 'lines'\n  did you mean trend line f.csv?\n  kinds: line, bar, hist, scatter, heat, spark, change, range, timeline, checks",
+        "trend: unknown chart kind 'lines'\n  did you mean trend line f.csv?\n  kinds: line, bar, hist, scatter, heat, spark, change, range, timeline, checks, violin, ridge, box, swarm, ecdf, calendar, corr, density, candle, waterfall, bump, flow, treemap, contour, cluster, network, map, surface, fit, qq, overview, pairs, survival, roc, pr, confusion, calibration, residuals, loss",
     );
 }
 
@@ -187,7 +196,7 @@ fn log_without_positive_values() {
 
 #[test]
 fn ambiguous_data_lists_columns() {
-    let (code, _, err) = trend(&[], Some("a,b\nx,y\n"));
+    let (code, _, err) = trend(&["-x", "a"], Some("a,b\nx,y\n"));
     assert_eq!(code, 2);
     assert!(err.starts_with("trend: cannot tell which chart to draw\n  columns: a (text), b (text)\n"));
 }
@@ -277,7 +286,7 @@ fn help_and_version() {
     let examples: Vec<&str> = out.lines().rev().take(5).collect();
     assert!(examples.iter().all(|l| l.contains("trend")), "{out}");
     assert!(out.lines().all(|l| l.len() <= 80));
-    assert!(out.lines().count() < 60);
+    assert!(out.lines().count() < 66);
     for word in [
         "-x", "-y", "-z", "--by", "--facet", "--free", "--top", "--sort", "--bins", "--width",
         "--height", "--title", "--unit", "--log", "--fine", "--tz", "--theme", "--color",
@@ -288,7 +297,7 @@ fn help_and_version() {
     for kind in ["line", "bar", "hist", "scatter", "heat", "spark"] {
         assert!(out.contains(&format!("\n  trend {kind} ")), "{kind}");
     }
-    assert_eq!(trend(&["--version"], None).1, "trend 0.1.0\n");
+    assert_eq!(trend(&["--version"], None).1, "trend 0.2.0\n");
 }
 
 fn binary(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> (i32, String, String) {
@@ -375,7 +384,7 @@ fn a_short_series_is_drawn_as_bars() {
     assert!(ok(&[], csv).starts_with("profit by month\n2026 · profit\n2 of 4 above zero\n"));
     assert_eq!(ok(&[], csv), ok(&["bar"], csv));
     // Asked as a line, a few points are columns under the line's sentence.
-    assert!(ok(&["line"], csv).starts_with("profit by month\n2026 · profit\n"), "{}", ok(&["line"], csv));
+    assert!(ok(&["line", "--auto"], csv).starts_with("profit by month\n2026 · profit\n"), "{}", ok(&["line", "--auto"], csv));
     assert!(ok(&["--style", "stroke"], csv).starts_with("profit\nJan 2026"));
 }
 
@@ -383,9 +392,9 @@ fn a_short_series_is_drawn_as_bars() {
 #[test]
 fn groups_at_the_same_times_are_a_line_each() {
     let csv = "month,service,usd\n2026-01,ec2,90\n2026-01,s3,10\n2026-02,ec2,95\n2026-02,s3,12\n2026-03,ec2,99\n2026-03,s3,14\n";
-    let split = ok(&["line", "--by", "service"], csv);
+    let split = ok(&["line", "--auto", "--by", "service"], csv);
     assert!(split.starts_with("usd by service\n"), "{split}");
-    for args in [&[][..], &["line"], &["-y", "usd"], &["line", "-x", "month", "-y", "usd"]] {
+    for args in [&["--auto"][..], &["line", "--auto"], &["--auto", "-y", "usd"], &["line", "--auto", "-x", "month", "-y", "usd"]] {
         // A split nobody asked for says so in a note.
         assert_eq!(ok(args, csv).replace("\none line per service\n", ""), split, "{args:?}");
     }
@@ -421,9 +430,10 @@ fn number_columns_over_a_rising_first_one_are_lines() {
     assert_eq!(subtitle(&ok(&["--no-gap"], &rounds(8))), "round 1 – 8");
     assert_eq!(subtitle(&ok(&["-x", "round"], &rounds(8))), "round 1 – 8 · behind the leader");
     // Too few rows, or a first column that does not rise at every row.
+    // No line chart: all the columns are looked over.
     let refused = |csv: &str| {
-        let (code, _, err) = trend(&[], Some(csv));
-        assert!(code != 0 && err.contains("cannot tell which chart to draw"), "{csv}{err}");
+        let out = ok(&[], csv);
+        assert!(out.starts_with("Overview\n"), "{out}");
     };
     refused(&rounds(7));
     let level = rounds(8).replace("\n8,", "\n7,");

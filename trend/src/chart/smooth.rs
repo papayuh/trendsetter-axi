@@ -36,6 +36,8 @@ pub(super) struct Smooth {
     /// The values of the periods that are points of the line: a period at
     /// either end holding under half the usual values is none.
     kept: (usize, usize),
+    /// The runs of days that stand out of the means ([`super::odd`]).
+    pub(super) odd: Vec<(usize, usize, usize)>,
 }
 
 fn mean(values: &[f64]) -> f64 {
@@ -169,13 +171,32 @@ pub(super) struct Spike {
     pub(super) at: usize,
     /// How far that lies from the nearer side: below zero for a low.
     pub(super) off: f64,
-    run: (usize, usize),
+    pub(super) run: (usize, usize),
 }
 
 /// How far single values stray from those around them, and every run that lies
 /// [`LONE_SPREADS`] times that from what stands before it and after it alike:
 /// the brink of a cliff and the slope of a wave are no spikes.
 pub(super) fn spikes(points: &[(f64, f64)]) -> (f64, Vec<Spike>) {
+    /// The points of a long series, and what was found.
+    type Found = (Vec<(f64, f64)>, (f64, Vec<Spike>));
+    // One drawing asks this several times of the same points.
+    thread_local!(static LAST: std::cell::RefCell<Vec<Found>> = const { std::cell::RefCell::new(Vec::new()) });
+    if points.len() < 1000 {
+        return find_spikes(points);
+    }
+    let known = LAST.with_borrow(|last| last.iter().find(|l| l.0 == points).map(|l| l.1.clone()));
+    known.unwrap_or_else(|| {
+        let found = find_spikes(points);
+        LAST.with_borrow_mut(|last| {
+            last.truncate(7);
+            last.insert(0, (points.to_vec(), found.clone()));
+        });
+        found
+    })
+}
+
+fn find_spikes(points: &[(f64, f64)]) -> (f64, Vec<Spike>) {
     let n = points.len();
     let mut held: Vec<f64> = Vec::new();
     let mut side = |part: &[(f64, f64)]| {
@@ -184,10 +205,16 @@ pub(super) fn spikes(points: &[(f64, f64)]) -> (f64, Vec<Spike>) {
         let middle = held.len() / 2;
         (!held.is_empty()).then(|| *held.select_nth_unstable_by(middle, f64::total_cmp).1)
     };
+    // What stands before one value stands after another further back.
+    let before: Vec<Option<f64>> =
+        (0..=n).map(|i| side(&points[i.saturating_sub(AROUND)..i])).collect();
     let off: Vec<f64> = (0..n)
         .map(|i| {
-            let before = side(&points[i.saturating_sub(AROUND)..i]);
-            let after = side(&points[i + 1..(i + 1 + AROUND).min(n)]);
+            let after = match i + 1 + AROUND <= n {
+                true => before[i + 1 + AROUND],
+                false => side(&points[i + 1..n]),
+            };
+            let before = before[i];
             match (before.map(|m| points[i].1 - m), after.map(|m| points[i].1 - m)) {
                 (Some(a), Some(b)) if a * b > 0.0 => if a.abs() < b.abs() { a } else { b },
                 _ => 0.0,
@@ -492,25 +519,32 @@ fn end_periods(axis: &Axis, points: &[(f64, f64)]) -> Option<[(std::ops::Range<u
     Some([(first, head), (last, tail)])
 }
 
+/// The most weeks a line with odd days in it is made of.
+const ODD_WEEKS: usize = 60;
+
 /// The period means of a lone series that jumps, where it is long enough to
 /// need them: the longest period that gives [`PERIODS`] of them.
 pub(super) fn plan(axis: &Axis, points: &[(f64, f64)], noisy: bool) -> Option<Smooth> {
     let is_weekly = daily(axis, points).and_then(|z| weekly(points, &z)).is_some();
+    let odd = super::odd::runs(axis, points);
     if points.len() <= MOST_PLAIN
         || !matches!(axis, Axis::Time { .. })
         || !(is_weekly || noisy || restless(axis, points))
         || (!is_weekly && event(points).is_some())
-        || far_from_its_own(points).is_some()
+        || odd.is_empty() && far_from_its_own(points).is_some()
         || waves(axis, points)
     {
         return None;
     }
     let (zone, candidates, single) = periods_of(axis, points)?;
-    let (period, means, kept) = longest(zone, points, candidates).or_else(|| {
+    // Around days of their own the line is one of weeks, up to a year of them:
+    // a month's mean is too coarse to stand a day against.
+    let by_week = (!odd.is_empty()).then(|| longest_within(zone, points, &["week"], (4, ODD_WEEKS))).flatten();
+    let (period, means, kept) = by_week.or_else(|| longest(zone, points, candidates)).or_else(|| {
         is_weekly.then(|| longest_at_least(zone, points, &["week"], 4)).flatten()
     })?;
     // Each period holds two values or more.
-    (means.len() * 2 <= points.len()).then_some(Smooth { period, means, single, kept })
+    (means.len() * 2 <= points.len()).then_some(Smooth { period, means, single, kept, odd })
 }
 
 /// The means of one period, and the values that those periods hold.
@@ -523,6 +557,10 @@ pub(super) fn longest(zone: &Zone, points: &[(f64, f64)], candidates: &[&'static
 
 /// The longest of `candidates` that gives at least `min` whole periods.
 fn longest_at_least(zone: &Zone, points: &[(f64, f64)], candidates: &[&'static str], min: usize) -> Option<Longest> {
+    longest_within(zone, points, candidates, (min, PERIODS.1))
+}
+
+fn longest_within(zone: &Zone, points: &[(f64, f64)], candidates: &[&'static str], (min, most): (usize, usize)) -> Option<Longest> {
     let found = candidates.iter().rev().find_map(|&period| {
         let by = |i: usize| key(period, zone, points[i].0);
         let starts = runs(points, by);
@@ -533,7 +571,7 @@ fn longest_at_least(zone: &Zone, points: &[(f64, f64)], candidates: &[&'static s
             (period, means, kept)
         })
     })?;
-    (found.1.len() <= PERIODS.1).then_some(found)
+    (found.1.len() <= most).then_some(found)
 }
 
 /// How the label at the end of a line of means names its last period.
@@ -574,10 +612,14 @@ impl Smooth {
         // A part period at an end is no point, unless a change is told in it.
         let (from, to) = self.kept;
         let inside = |b: &f64| points[from].0 < *b && points[to - 1].0 >= *b;
-        let points = match breaks.iter().all(inside) {
-            true => &points[from..to],
-            false => points,
+        let every = points;
+        let held = match breaks.iter().all(inside) {
+            true => from..to,
+            false => 0..points.len(),
         };
+        // An odd day is a value of its own and in no mean.
+        let odd = |i: &usize| self.odd.iter().any(|&(a, b, _)| (a..=b).contains(i));
+        let points: Vec<(f64, f64)> = held.filter(|i| !odd(i)).map(|i| points[i]).collect();
         let mut means = Vec::new();
         let mut from = 0;
         for b in breaks.iter().copied().map(Some).chain([None]) {
@@ -594,7 +636,7 @@ impl Smooth {
             }
             from = to;
         }
-        means
+        super::odd::into_line(means, every, &self.odd)
     }
 }
 
@@ -647,6 +689,8 @@ pub(super) struct Words<'a> {
     pub(super) better: Option<bool>,
     /// The name of the x column.
     pub(super) counted: String,
+    /// The line is its rows, so that a mean is called one.
+    pub(super) means: bool,
 }
 
 impl Words<'_> {
@@ -928,7 +972,7 @@ pub(super) fn trend(
         None => apart(&judged.first, &judged.last),
     };
     if !clear || size == 0.0 {
-        return format!("no clear change: {}", both(",", false));
+        return meant(format!("no clear change: {}", both(",", false)), "no clear change: ", words);
     }
     let up = last > first;
     let verb = if up { "rose" } else { "fell" };
@@ -957,7 +1001,16 @@ pub(super) fn trend(
         _ => format!("{by}{share}"),
     };
     let said = format!("{name} {verb} {size}, from {}{judged}", both(" to", true));
-    said.trim_start().to_string()
+    meant(said.trim_start().to_string(), ", from ", words)
+}
+
+/// Two means called so, after `lead`: `from mean 117 in Jan to 154 in Jun`. A
+/// headline too long for the word keeps its figures.
+fn meant(said: String, lead: &str, words: &Words) -> String {
+    match words.means && said.chars().count() + 5 <= super::HEADLINE {
+        true => said.replacen(lead, &format!("{lead}mean "), 1),
+        false => said,
+    }
 }
 
 /// The most decimals any of the values is written with, to four.

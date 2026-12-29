@@ -211,7 +211,7 @@ fn colour_says_over_and_up() {
     let tones: Vec<u8> = meta.rows.iter().map(|r| tone(&frame, meta.x, r.row)).collect();
     // The two within their budget are quiet beside the one over it.
     assert_eq!(tones, [214, 137, 137]);
-    for (theme, up, down) in [(Theme::Ember, 214, 110), (Theme::Paper, 236, 67)] {
+    for (theme, up, down) in [(Theme::Ember, 214, 110), (Theme::Paper, 236, 25)] {
         let (frame, meta) = draw("n,a,b\nx,1,9\ny,9,1\n", How::Change, &colour(theme));
         for (row, want) in meta.rows.iter().zip([up, down]) {
             let dot = (0..80).find(|&x| frame.canvas.get(x, row.row).ch == '●').unwrap();

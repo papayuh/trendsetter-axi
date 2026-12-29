@@ -285,22 +285,15 @@ fn times_taken_are_averaged() {
         has(&chart(&args, &csv).1, "each bar is the mean of 2 to 4 rows");
     }
     let csv = rows(&[("a", 4, 10.0), ("b", 2, 20.0)], "route,sales");
-    has(&chart("bar|-x|route|-y|sales", &csv).1, "each bar is the total of 2 to 4 rows");
-}
-
-#[test]
-fn totals_of_unlike_groups_say_so_from_twice_the_rows() {
-    for (most, loud) in [(3, false), (4, true), (9, true)] {
-        let csv = rows(&[("a", most, 1.0), ("b", 2, 5.0)], "name,sales");
-        let flat = chart("bar|-x|name|-y|sales", &csv).1;
-        assert_eq!(flat.contains("more rows make a longer bar"), loud, "{most}: {flat}");
-    }
+    // Any other column is averaged too, and the note names the flag that adds.
+    has(&chart("bar|-x|route|-y|sales", &csv).1, "each bar is the mean of 2 to 4 rows; --sum adds them up");
+    has(&chart("bar|-x|route|-y|sales|--sum", &csv).1, "each bar is the total of 2 to 4 rows");
 }
 
 #[test]
 fn one_target_for_a_name_is_counted_once() {
     let csv = "team,cost_usd,team_budget_usd\nData,70,100\nData,45,100\nOps,40,50\nOps,20,50\nWeb,10,90\nWeb,20,90\n";
-    let (out, flat) = chart("bar|-x|team|-y|cost_usd|--target|team_budget_usd|--unit|$", csv);
+    let (out, flat) = chart("bar|--sum|-x|team|-y|cost_usd|--target|team_budget_usd|--unit|$", csv);
     has(&flat, "2 of 3 are over their budget: Ops by $10 (20%), Data by $15 (15%)");
     has(&flat, "furthest over budget first");
     has(&flat, "the budget is the same on every row of a team and is counted once");
@@ -308,11 +301,11 @@ fn one_target_for_a_name_is_counted_once() {
     assert!(out.find("\n Ops").unwrap() < out.find("\nData").unwrap(), "{out}");
     // A target that differs from row to row is added up like the amounts.
     let csv = "team,cost,target\nData,70,50\nData,45,60\nOps,40,30\nOps,20,35\n";
-    let flat = chart("bar|-x|team|-y|cost|--target|target", csv).1;
+    let flat = chart("bar|--sum|-x|team|-y|cost|--target|target", csv).1;
     has(&flat, "1 of 2 is over their target: Data by 5 (4.5%)");
     assert!(!flat.contains("counted once"), "{flat}");
     let csv = "team,cost,target\nData,1,9\nOps,2,9\n";
-    has(&chart("bar|-x|team|-y|cost|--target|target|--lead|lowest", csv).1, "none of 2 is over their target");
+    has(&chart("bar|--sum|-x|team|-y|cost|--target|target|--lead|lowest", csv).1, "none of 2 is over their target");
 }
 
 /// 2026-03-02 was a Monday.
@@ -606,10 +599,9 @@ fn medians_inside_each_others_half_are_not_clearly_apart() {
 #[test]
 fn drawn_notes_name_no_flag() {
     let csv = "k,v\na,1\na,1\na,1\na,1\nb,5\nc,2\n";
-    for extra in ["", "|--sum", "|--share"] {
+    for extra in ["|--sum", "|--share"] {
         let (_, flat) = chart(&format!("bar|-y|v{extra}"), csv);
         has(&flat, "each bar is the total of 1 to 4 rows");
-        assert_eq!(flat.contains("more rows make a longer bar"), extra.is_empty(), "{flat}");
         assert!(!flat.contains("--"), "{flat}");
     }
 }
@@ -668,24 +660,24 @@ fn yearly(n: i32) -> String {
 #[test]
 fn a_short_series_asked_as_a_line_is_columns() {
     for n in [6, 15] {
-        let (out, flat) = chart("line|-x|year|-y|crop|-w|100", &yearly(n));
+        let (out, flat) = chart("line|--auto|-x|year|-y|crop|-w|100", &yearly(n));
         has(&flat, "new orchard planted");
         has(&flat, "marks: the notes column");
         has(&flat, "rose");
         assert!(out.contains('█') && out.contains("100"), "{out}");
     }
     // More points, a style and several series stay lines.
-    let (out, _) = chart("line|-x|year|-y|crop", &yearly(16));
+    let (out, _) = chart("line|--auto|-x|year|-y|crop", &yearly(16));
     assert!(!out.contains('█'), "{out}");
-    let (out, _) = chart("line|-x|year|-y|crop|--style|stroke", &yearly(6));
+    let (out, _) = chart("line|--auto|-x|year|-y|crop|--style|stroke", &yearly(6));
     assert!(!out.contains('█'), "{out}");
-    let (out, _) = chart("line|-x|year|-y|a,b", "year,a,b\n2000,1,5\n2001,2,4\n2002,3,3\n");
+    let (out, _) = chart("line|--auto|-x|year|-y|a,b", "year,a,b\n2000,1,5\n2001,2,4\n2002,3,3\n");
     assert!(!out.contains('█'), "{out}");
     // A mark with no room over its column is a note under the plot.
     let long = "year|=|2001";
     let label = "a label far too long to stand over one of the columns";
     let (_, flat) = chart(
-        &format!("line|-x|year|-y|crop|--mark|{}={label}", &long[long.len() - 4..]),
+        &format!("line|--auto|-x|year|-y|crop|--mark|{}={label}", &long[long.len() - 4..]),
         &yearly(6),
     );
     has(&flat, &format!("2001: {label}"));
@@ -779,11 +771,11 @@ fn seasons_and_quarters_asked_as_a_line_are_columns() {
         seasons.push_str(&format!("{y}/{:02},{}\n", (y + 1) % 100, 1000 + (y - 2011) * 100));
     }
     for w in ["76", "120"] {
-        let (out, _) = chart(&format!("line|-x|season|-y|crowd|-w|{w}"), &seasons);
+        let (out, _) = chart(&format!("line|--auto|-x|season|-y|crowd|-w|{w}"), &seasons);
         assert!(out.contains('█') && out.contains("11/"), "{out}");
     }
     let quarters = "quarter,sales\nQ3 2025,5\nQ4 2025,8\nQ1 2026,6\nQ2 2026,9\n";
-    let (out, flat) = chart("line|-x|quarter|-y|sales", quarters);
+    let (out, flat) = chart("line|--auto|-x|quarter|-y|sales", quarters);
     assert!(out.contains('█'), "{out}");
     has(&flat, "Q3 Q4 Q1 Q2 2025 2026");
 }
@@ -869,7 +861,7 @@ fn quarters_and_weeks_are_named_as_the_file_writes_them() {
     ];
     for (x, rows, labels, high) in cases {
         let csv = format!("{x},sales\n{rows}");
-        for kind in ["bar", "line"] {
+        for kind in ["bar", "line|--auto"] {
             for width in [60, 76, 120] {
                 let (out, flat) = chart(&format!("{kind}|-x|{x}|-y|sales|-w|{width}"), &csv);
                 has(&flat, labels);
@@ -887,7 +879,7 @@ fn quarters_and_weeks_are_named_as_the_file_writes_them() {
 #[test]
 fn a_quarter_of_each_year_is_a_yearly_series_of_quarters() {
     let csv = "quarter,sales\nQ1 2022,4\nQ1 2023,9\nQ1 2024,5\nQ1 2025,8\n";
-    for kind in ["bar", "line"] {
+    for kind in ["bar", "line|--auto"] {
         let (_, flat) = chart(&format!("{kind}|-x|quarter|-y|sales"), csv);
         has(&flat, "Q1 Q1 Q1 Q1 2022 2023 2024 2025");
         assert!(!flat.contains("no value"), "{flat}");
@@ -900,7 +892,7 @@ fn a_quarter_of_each_year_is_a_yearly_series_of_quarters() {
 #[test]
 fn months_stay_months() {
     let csv = "month,sales\n2026-05,4\n2026-06,9\n2026-07,5\n2026-08,8\n";
-    let (_, flat) = chart("line|-x|month|-y|sales", csv);
+    let (_, flat) = chart("line|--auto|-x|month|-y|sales", csv);
     has(&flat, "May Jun Jul Aug");
 }
 
@@ -1131,6 +1123,80 @@ fn money_is_written_to_the_cent_or_three_figures() {
     assert!(!big.contains("$2.141M"), "{big}");
 }
 
+fn tiers() -> String {
+    "region,tier,sales\nnorth,gold,10\nnorth,gold,30\nnorth,silver,5\nsouth,gold,0\nsouth,gold,0\n".to_string()
+}
+
+#[test]
+fn bars_split_by_another_column_have_a_bar_for_each_pair() {
+    // The count, with no value: two, one, two and no rows.
+    let (_, count) = chart("bar|-x|region|--by|tier|--stats|-w|72", &tiers());
+    for want in ["rows by region and tier", "north, gold: 2", "north, silver: 1", "south, gold: 2", "south, silver: no rows"] {
+        has(&count, want);
+    }
+    // Sum and mean differ on repeated rows; a zero is not a missing pair.
+    let (_, sum) = chart("bar|-x|region|-y|sales|--by|tier|--sum|--stats|-w|72", &tiers());
+    for want in ["north, gold: 40", "north, silver: 5", "south, gold: 0", "south, silver: no rows"] {
+        has(&sum, want);
+    }
+    let (_, mean) = chart("bar|-x|region|-y|sales|--by|tier|--mean|--stats|-w|72", &tiers());
+    for want in ["mean sales by region and tier", "north, gold: 20", "north, silver: 5", "south, gold: 0"] {
+        has(&mean, want);
+    }
+    let (out, _) = chart("bar|-x|region|--by|tier|--as-is|-w|72", "region,tier\nz,b\na,a\nz,a\n");
+    let at = |s: &str| out.lines().position(|l| l.trim_start().starts_with(s)).unwrap();
+    assert!(at("z") < at("a\n".trim()), "{out}");
+    assert!(at("b") < at("a "), "{out}");
+}
+
+#[test]
+fn plain_grouped_bars_name_every_pair_and_its_value() {
+    let data = tiers().replace("gold", "North Atlantic research cohort Gold")
+        .replace("silver", "North Atlantic research cohort Silver");
+    for width in ["40", "80"] {
+        for format in [&["--color", "never"][..], &["--ascii"]] {
+            let args = [&["bar", "-x", "region", "-y", "sales", "--by", "tier", "--sum", "--as-is", "-w", width][..], format].concat();
+            let (code, out, err) = trend(&args, &data);
+            assert_eq!(code, 0, "{err}");
+            let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+            for (i, group) in [(1, "Gold"), (2, "Silver")] {
+                assert!(flat.contains(&format!("Group [{i}] = North Atlantic research cohort {group}")), "{out}");
+            }
+            for (category, values) in [("north", ["40", "5"]), ("south", ["0", "no rows"])] {
+                let mut lines = out.lines().skip_while(|line| line.trim() != category).skip(1);
+                for (g, value) in values.iter().enumerate() {
+                    let row = lines.next().unwrap_or_else(|| panic!("{category}: {out}"));
+                    assert!(row.trim().starts_with(&format!("[{}]", g + 1)) && row.trim_end().ends_with(value), "{out}");
+                    if let Some(n) = match *value { "40" => Some(40), "5" => Some(5), _ => None } {
+                        let bars = row.chars().filter(|&ch| matches!(ch, '█' | '#')).count();
+                        if n == 40 { assert!(bars >= 8, "{out}"); } else { assert!(bars <= 8, "{out}"); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn by_alone_still_names_the_bars() {
+    let (_, count) = chart("bar|--by|tier|-w|72", "tier\ngold\ngold\nsilver\n");
+    has(&count, "gold");
+    has(&count, "silver");
+    let (_, value) = chart("bar|--by|tier|-w|72", "tier,sales\ngold,41\nsilver,7\n");
+    has(&value, "41");
+}
+
+#[test]
+fn split_bars_refuse_what_they_cannot_draw() {
+    for flag in [&["--share"][..], &["--target", "3"], &["--sort"], &["--top", "1"], &["-y", "sales,cost"]] {
+        let mut args = vec!["bar", "-x", "region", "--by", "tier"];
+        args.extend(flag);
+        let (code, _, err) = trend(&args, "region,tier,sales,cost\nnorth,gold,10,1\nsouth,gold,2,3\n");
+        assert_eq!(code, 2, "{flag:?}");
+        assert!(err.contains("does not work with bar -x and --by together"), "{flag:?}: {err}");
+    }
+}
+
 #[test]
 fn days_of_the_week_are_not_split_by_a_column() {
     let csv = "date,kind\n2026-03-02,a\n2026-03-03,b\n2026-03-04,a\n";
@@ -1139,4 +1205,15 @@ fn days_of_the_week_are_not_split_by_a_column() {
         assert_eq!(code, 2);
         assert!(err.contains("ask one chart per group with --where 'kind=a', or a heat chart"), "{err}");
     }
+}
+
+#[test]
+fn numbered_group_names_stand_clear_of_their_bars() {
+    let data = "r,g,v\nn,µ,3\nn,u,9\n";
+    let args = ["bar", "-x", "r", "-y", "v", "--by", "g", "--sum", "-w", "40"];
+    let (_, out, _) = trend(&[&args[..], &["--ascii"]].concat(), data);
+    assert!(out.contains("  [1] #") && out.contains("  [2] #"), "{out}");
+    // Only --ascii draws the two alike.
+    let (_, out, _) = trend(&args, data);
+    assert!(out.contains("  µ █") && out.contains("  u █"), "{out}");
 }

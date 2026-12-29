@@ -78,7 +78,7 @@ fn purchases_of_one_date_are_said_to_be_pooled() {
     let csv = data("spending.csv");
     let dates: BTreeSet<&str> = csv.lines().skip(1).map(|l| l.split(',').next().unwrap()).collect();
     assert_eq!((csv.lines().count() - 1, dates.len()), (159, 61));
-    let out = ok(&["--stats"], &csv);
+    let out = ok(&["--auto", "--stats"], &csv);
     let said = flat(&out);
     assert!(said.contains("159 rows on 61 dates: the line is the mean of each day"), "{out}");
     assert!(!said.contains("--per") && !said.contains("splits them"), "{out}");
@@ -87,7 +87,7 @@ fn purchases_of_one_date_are_said_to_be_pooled() {
     }
     // Totals and groups can still be asked for.
     ok(&["bar", "-x", "date", "-y", "usd", "--per", "day", "--sum"], &csv);
-    ok(&["line", "--by", "category"], &csv);
+    ok(&["line", "--auto", "--by", "category"], &csv);
 }
 
 #[test]

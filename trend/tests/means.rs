@@ -327,7 +327,9 @@ fn the_note_of_a_dense_chart_says_what_is_seen() {
             .filter(|&s| averages(&frame, &series, s))
             .map(|s| series[s].clone())
             .collect();
-        if !means.is_empty() {
+        // Long lines that cross all along are means of periods, not of columns.
+        let periods = frame.meta.notes.iter().any(|n| n.contains("every point of a line is the mean of"));
+        if !means.is_empty() && !periods {
             let lead = format!("{n} points each · {}", averaged(&frame, &series));
             let said = away(&frame, &lead, "");
             let want = rounded_down(spread(&frame, &means, &|v| v));
@@ -472,7 +474,7 @@ fn panels_have_their_own_dense_lines() {
             csv.push_str(&format!("{i},{v},{name}\n"));
         }
     }
-    let out = run("panels", &csv, &["-x", "x", "-y", "v", "--facet", "of", "-w", "100"]);
+    let out = run("panels", &csv, &["--auto", "-x", "x", "-y", "v", "--facet", "of", "-w", "100"]);
     assert!(out.contains(&format!("38;5;{};", Theme::Ember.faint(0))), "{out}");
     let plain = strip_ansi(&out);
     let said = format!("365 points a panel · {ONE}");
@@ -513,7 +515,7 @@ fn a_series_that_is_not_dense_is_drawn_as_before() {
     let b: Vec<f64> = (0..60).map(|i| (40 + i * 29 % 17) as f64).collect();
     let both = range(a.iter().chain(&b));
     assert!(noisy(&a, both) && noisy(&b, both));
-    let plain = strip_ansi(&run("sparse", &csv, &["-w", "80", "--raw"]));
+    let plain = strip_ansi(&run("sparse", &csv, &["-w", "80", "--auto", "--raw"]));
     let lines: Vec<&str> = plain.lines().map(str::trim_end).collect();
     assert!(lines.windows(SPARSE.len()).any(|w| w == SPARSE), "{plain}");
 }

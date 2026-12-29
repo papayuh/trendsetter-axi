@@ -30,6 +30,21 @@ or add its path to `~/.pi/agent/settings.json`:
 { "extensions": ["/abs/path/to/trendsetter-cli/pi/trend.ts"] }
 ```
 
+## Look closer
+
+Put the mouse on a chart: the line at its foot says what lies there. Drag over a range for its
+count, mean and median; a click lets go. This needs Pi's fullscreen mode, its default. Under
+tmux, screen or zellij Pi hears clicks and drags, not a mouse that only moves. Keys always go
+to the prompt, and the wheel to the chat. The file is read again for this; if it no longer
+draws the same chart, the chart says so and stays a picture. Lines, scatters, bars and
+histograms can be read out.
+
+`/explore-chart` opens the last chart of this session in the whole terminal (`trend explore`), to
+zoom, filter and change it by keys; `/explore-chart data.csv -x day -y price` opens a file. `q`
+comes back to the chat. No model is asked, and what you did is not told to it.
+
+`/explore-chart` works on macOS and Linux.
+
 ## Environment variables
 
 | Variable | What it does |

@@ -90,13 +90,13 @@ fn light_theme_and_grey_past_eight() {
     assert!(dark.to_ansi().contains("38;5;214"));
     // The seventh has a colour of its own; the ninth is grey.
     assert!(dark.to_ansi().contains("38;5;142"));
-    assert!(!dark.to_ansi().contains("38;5;242"));
+    assert!(dark.meta.plots[0].series.iter().all(|s| s.color != 247));
     let nine = "x,a,b,c,d,e,f,g,h,i\n1,1,2,3,4,5,6,7,8,9\n2,2,3,4,5,6,7,8,9,10\n";
     let all = draw(nine, &Options { top: Some(9), ..options(80) });
-    assert!(all.to_ansi().contains("38;5;242"));
+    assert!(all.meta.plots[0].series.iter().any(|s| s.color == 247));
     assert!(!all.to_plain().contains("are grey"));
     o.theme = Theme::Paper;
-    assert!(draw(csv, &o).to_ansi().contains("38;5;167"));
+    assert!(draw(csv, &o).to_ansi().contains("38;5;124"));
     o.theme = Theme::Ink;
     assert!(draw(csv, &o).to_ansi().contains("38;5;253"));
 }
@@ -512,7 +512,7 @@ fn the_design_layout() {
     let lines: Vec<&str> = plain.lines().collect();
     assert_eq!(lines[0], "Requests per day");
     assert_eq!(lines[1], "Nov 1 – Nov 3, 2026");
-    assert_eq!(lines[2], "api high 140 on Nov 2, low 95 on Nov 3");
+    assert_eq!(lines[2], "api peaked at 140 on Nov 2, with a low of 95 on Nov 3");
     assert_eq!(lines[3], "");
     assert!(lines[4].contains("·   ·   ·"), "{plain}");
 }

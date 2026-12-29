@@ -4,11 +4,13 @@
 //! left in half cells, because `▐` is the only right-anchored partial block
 //! the fonts share. Both sides use one scale.
 
+use crate::under::{self, Axes};
 use crate::time::Written;
 use std::collections::{HashMap, HashSet};
 
 use super::pair::{self, PairMeta};
 use super::column::{self, ColumnSpec};
+use super::interval::{self, Interval};
 use super::{fold, across, order, rows, words, Better, Combine, End, Options};
 use crate::theme::Tone;
 use crate::canvas::{Canvas, Role};
@@ -152,7 +154,7 @@ pub(super) fn pooled_ratio(table: &Table, value: Option<usize>, opts: &Options) 
 
 impl Ratio {
     /// The two numbers of a row that has a ratio.
-    pub(super) fn parts(&self, table: &Table, row: usize) -> Option<(f64, f64)> {
+    pub(crate) fn parts(&self, table: &Table, row: usize) -> Option<(f64, f64)> {
         let number = |column: usize| match &table.columns[column].values[row] {
             Value::Num(v) => Some(*v),
             Value::Text(s) => parse_number(s).map(|n| n.0),
@@ -164,7 +166,7 @@ impl Ratio {
     }
 
     /// The ratio of two sums; `None` where the second comes to nothing.
-    pub(super) fn of(&self, (over, under): (f64, f64)) -> Option<f64> {
+    pub(crate) fn of(&self, (over, under): (f64, f64)) -> Option<f64> {
         let v = tidy(over) * self.times / tidy(under);
         v.is_finite().then(|| derived(v))
     }
@@ -315,8 +317,15 @@ pub(super) fn plain_notes(table: &Table) -> Vec<String> {
         .collect()
 }
 
-/// Whether the several values of a name in this column give their mean.
-pub(crate) fn averaged(column: &Column, opts: &Options) -> bool {
+/// Whether the several values of a name give their mean: always, unless their
+/// total was asked for. What the column is called decides nothing.
+pub(crate) fn averaged(_: &Column, opts: &Options) -> bool {
+    opts.combine != Combine::Sum
+}
+
+/// The kinds that add up amounts (a calendar, a map, a ranking), and `--share`:
+/// their mean only where the column surely does not add up.
+pub(crate) fn averaged_by_name(column: &Column, opts: &Options) -> bool {
     let unit = match opts.unit.as_deref().map(str::trim) {
         Some("percent" | "pct") => Some(Unit::Percent),
         Some(u) => Unit::from_symbol(u),
@@ -381,6 +390,15 @@ pub(super) fn combined_note(mean: bool, asked: bool, held: impl IntoIterator<Ite
     match !mean && !asked && low < high && high >= 2 * low {
         true => format!("{said}: more rows make a longer bar"),
         false => said,
+    }
+}
+
+/// The note of a mean nobody asked for, over amounts that add up as well.
+pub(super) fn with_sum(note: String, column: Option<&Column>, opts: &Options) -> String {
+    let adds = opts.combine == Combine::Auto && opts.rows.is_none() && column.is_some_and(|c| !averaged_by_name(c, opts));
+    match adds && note.contains(" the mean of ") {
+        true => format!("{note}; --sum adds them up"),
+        false => note,
     }
 }
 
@@ -622,7 +640,7 @@ fn value_labels_with(values: &[f64], unit: Option<Unit>, targets: &[f64]) -> Vec
         };
         floor = floor.min(decimals);
     }
-    let digits = |v: f64, decimals: usize| format!("{:.decimals$}", v.abs() / divisor);
+    let digits = |v: f64, decimals: usize| crate::num::fixed(v.abs() / divisor, decimals);
     // Drop decimals that are zero on every label.
     while decimals > floor && values.iter().all(|&v| digits(v, decimals).ends_with('0')) {
         decimals -= 1;
@@ -1831,8 +1849,9 @@ fn change_said(
         }
         let whole = if full.is_empty() { String::new() } else { format!("full {} ", per.name()) };
         let text = show(end);
+        let was = if ends.is_empty() { "was " } else { "" };
         ends.push(match held[..] {
-            [p] => format!("{word} {whole}{text} {}", end_at(p)),
+            [p] => format!("the {word} {whole}{was}{text} {}", end_at(p)),
             _ if held.len() <= 3 => {
                 let names: Vec<String> = held
                     .iter()
@@ -1842,9 +1861,9 @@ fn change_said(
                     })
                     .collect();
                 let first = when(&names[0], per);
-                format!("{word} {whole}{text} {first} and {}", names[1..].join(" and "))
+                format!("the {word} {whole}{was}{text} {first} and {}", names[1..].join(" and "))
             }
-            _ => format!("{word} {whole}{text} in {} {}s", held.len(), per.name()),
+            _ => format!("the {word} {whole}{was}{text} in {} {}s", held.len(), per.name()),
         });
     }
     if !ends.is_empty() {
@@ -3300,7 +3319,7 @@ pub fn chart(table: &Table, ask: &BarAsk, opts: &Options) -> Result<Frame> {
         name: ask.name,
         value: ask.value,
     };
-    let plain = ask.order == Order::Auto && !ask.share && ask.target.is_none() && opts.top.is_none();
+    let plain = ask.order == Order::Auto && !ask.share && ask.target.is_none() && opts.top.is_none() && opts.order.is_empty() && opts.intervals.is_empty();
     match column::render(table, &spec, opts).filter(|_| plain) {
         Some((frame, _)) => Ok(frame),
         None => Ok(render_ask(table, ask, opts)?.0),
@@ -3789,7 +3808,7 @@ fn draw(
         order::natural(&names).is_some()
     };
     let long =
-        !natural && ask.order != Order::Given && opts.top.is_none() && data.bars.len() > LONG;
+        !natural && opts.order.is_empty() && ask.order != Order::Given && opts.top.is_none() && data.bars.len() > LONG;
     let (sorted, ordered) = match &times {
         Some(times) => arrange_times(&mut data.bars, ask.order, times, lead),
         None => {
@@ -3807,6 +3826,12 @@ fn draw(
             }
         }
     };
+    order::listed(&mut data.bars, &opts.order, |b| &b.0);
+    let (sorted, ordered) = if opts.order.is_empty() { (sorted, ordered) } else { (false, true) };
+    if !opts.intervals.is_empty() && (!data.mean || data.ratio.is_some()) {
+        return Err(Error::new("--ci is the interval of a mean, and these bars are none").hint("add --mean"));
+    }
+    let spread: Vec<Option<Interval>> = data.bars.iter().map(|b| opts.intervals.get(&b.0).copied()).collect();
     let held: Vec<usize> = data.bars.iter().map(|b| data.held[&b.0]).collect();
     let told_rates = told.and_then(|t| t.values.as_ref()).and_then(|v| v.rates.as_ref());
     let rates = match told_rates {
@@ -3956,7 +3981,6 @@ fn draw(
             }
             None => match stepped {
                 Some(doses) if !sorted && !opts.asked() => {
-                    let show = |v: f64| column::exact(v, unit, unit_word.as_deref());
                     summary::column_ends(&rows, open, &show)
                         .unwrap_or_else(|| words::columns(&rows, doses, &show))
                 }
@@ -4020,6 +4044,14 @@ fn draw(
     for label in &mut labels {
         *label = with_sign(std::mem::take(label), by_size);
     }
+    let spread = &spread[..values.len()];
+    for (label, interval) in labels.iter_mut().zip(spread) {
+        if let Some(interval) = interval {
+            *label = interval::beside(label, interval.half, opts.ascii);
+        }
+    }
+    // Where the whiskers end: the scale has to hold them.
+    let reach = || spread.iter().flatten().flat_map(|i| [i.low(), i.high()]);
     let mut shares: Vec<String> = if share {
         values.iter().map(|v| words::percent(v / total * 100.0)).collect()
     } else {
@@ -4083,7 +4115,8 @@ fn draw(
         .then(|| {
             let low = values.iter().fold(f64::INFINITY, |m, &v| m.min(v));
             let high = values.iter().fold(f64::NEG_INFINITY, |m, &v| m.max(v));
-            (low > 0.0 && low >= CLOSE * high && high - low > high * 1e-9).then(|| zoomed(low, high))
+            (low > 0.0 && low >= CLOSE * high && high - low > high * 1e-9)
+                .then(|| zoomed(reach().fold(low, f64::min), reach().fold(high, f64::max)))
         })
         .flatten();
     if zoom.is_some() {
@@ -4211,11 +4244,11 @@ fn draw(
     }
     let name_cells = column_of_names.cells;
 
-    let negative = lengths.iter().fold(0.0f64, |m, v| m.max(-v));
+    let negative = lengths.iter().copied().chain(reach()).fold(0.0f64, |m, v| m.max(-v));
     // The scale reaches the target even when no bar does.
-    let positive = lengths.iter().fold(
+    let positive = lengths.iter().copied().chain(reach()).fold(
         ask.target.filter(|_| gap.is_none()).unwrap_or(0.0),
-        |m, v| m.max(*v),
+        f64::max,
     );
     let (value, value_cells, before) = scale(negative, positive, cells);
     let per = (value, value_cells);
@@ -4253,6 +4286,7 @@ fn draw(
     } else if let Some(name) = measured {
         parts.push(match share {
             true => format!("{name} and share of the total"),
+            false if data.shared_rows > 0 => format!("total {name}"),
             false => name,
         });
     }
@@ -4302,6 +4336,7 @@ fn draw(
             Some(ratio) => ratio.note(table, held),
             None => combined_note(data.mean, opts.combine == Combine::Sum || ask.share, held),
         };
+        let note = with_sum(note, column, opts);
         let note = match column.and_then(|c| yes_no_of(table, c)) {
             Some(_) => note.replace("is the mean of", "covers"),
             None => note,
@@ -4439,6 +4474,13 @@ fn draw(
             top,
             opts.surface,
         );
+        let scale = XScale { min: ticks[0], max: ticks[ticks.len() - 1], cells };
+        for (bar, interval) in drawn.iter().zip(spread) {
+            if let Some(i) = interval {
+                let at = |v: f64| zero + scale.dot(v) / 2;
+                interval::whisker(&mut canvas, bar.row, (at(i.low()), at(i.high())), at(i.mean), opts.surface);
+            }
+        }
         for (i, share) in shares.iter().enumerate().take(values.len()) {
             let at = width.saturating_sub(str_width(share));
             canvas.text(at, row, share, Role::Subtitle, None);
@@ -4454,12 +4496,28 @@ fn draw(
         let length = lengths[i];
         // Under the target a bar starts left of the target's own column.
         let from = if length < 0.0 { zero - own } else { zero };
-        paint(&mut canvas, row, length, &labels[i], per, from, line);
+        let label = if spread[i].is_some() { "" } else { &labels[i] };
+        paint(&mut canvas, row, length, label, per, from, line);
         let bright = accent.contains(&names[i]) || ask.target.is_some_and(|t| v > t);
         // Beside the distance from a target the two sides keep the two hues
         // of bars over and under zero: which side a bar is on is the answer.
         if opts.surface == Surface::Colour && gap.is_none() {
             tint(&mut canvas, row, zero, if bright { None } else { Some(v < 0.0) }, any_lit);
+        }
+        if let Some(interval) = spread[i] {
+            // The whisker, and the value past its end.
+            let at = |v: f64| {
+                let cell = (zero as f64 + v / per.0 * per.1).floor().max(0.0) as usize;
+                // The last cell of the bars, on either side of zero.
+                cell.min(name_cells + 1 + left + cells)
+            };
+            let (low, high) = (at(interval.low()), at(interval.high()));
+            interval::whisker(&mut canvas, row, (low, high), at(v), opts.surface);
+            let start = match v < 0.0 {
+                true => low.saturating_sub(1 + str_width(&labels[i])),
+                false => high + 2,
+            };
+            canvas.text(start, row, &labels[i], TEXT, None);
         }
         let tick = line.map(|l| l.1).or(gap.map(|_| zero - 1));
         if let Some(at) = tick {
@@ -4518,6 +4576,20 @@ fn draw(
         for x in str_width(&text)..width {
             canvas.put(x, y, '─', Role::MarkLine, None);
         }
+    }
+    let mut rows_of: Vec<Vec<String>> = Vec::new();
+    let mut said: Vec<String> = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        rows_of.extend(vec![vec![name.clone()]; column_of_names.rows(i)]);
+        said.extend(vec![labels[i].clone(); column_of_names.rows(i)]);
+    }
+    // A date that is told in short names no rows.
+    let column = &table.columns[spec.name];
+    let told = |n: &String| (0..table.row_count).any(|r| column.label(r).as_ref() == Some(n));
+    if column.kind != Kind::Time || names.iter().all(told) {
+        let up = under::Axis::Names { column: spec.name, names: rows_of };
+        let axes = Axes { across: None, up: Some(up), said };
+        canvas.lies_under((0, top, width, axes.said.len()), axes);
     }
     let frame = rows::frame(canvas, notes, stats, opts);
     let meta = BarMeta {

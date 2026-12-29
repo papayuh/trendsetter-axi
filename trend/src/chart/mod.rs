@@ -6,34 +6,77 @@
 pub mod annotate;
 pub mod bar;
 pub mod board;
+pub mod boxes;
 pub mod column;
+pub mod crosstab;
+pub mod dist;
+pub mod ecdf;
+pub(crate) mod eye;
 pub mod heat;
 pub mod facet;
+pub mod facetby;
+mod bump;
+mod calendar;
+mod candle;
+mod corr;
+mod cluster;
+mod contour;
+mod density;
+mod fit;
+mod flow;
+mod map;
+pub(crate) mod models;
+mod network;
+mod qq;
+mod overview;
+pub mod interval;
+mod reference;
+mod share;
+mod pairs;
+mod surface;
+mod survival;
+mod treemap;
+mod waterfall;
+pub mod forms;
 pub mod fold;
 pub mod hist;
 pub mod line;
+mod logs;
+mod over;
 mod lost;
 mod panels;
 mod indexed;
 mod goal;
+pub(crate) mod group;
+pub mod groupmeans;
+pub mod grouped;
+pub mod meanrows;
+mod odd;
 mod smooth;
+mod speech;
+mod subject;
 mod together;
 pub mod more;
 pub mod order;
 pub mod checks;
 pub mod pair;
 pub mod range;
+pub mod ridge;
 pub mod runs;
 mod rows;
 mod calm;
 pub mod scatter;
 mod shape;
 pub mod short;
+pub mod violin;
 pub mod spark;
 pub mod split;
 mod race;
+pub mod swarm;
 mod trace;
+mod unasked;
 pub mod words;
+mod xy;
 
 use crate::canvas::{Canvas, Pixels, Resolution, Role};
 use crate::frame::{Frame, Surface};
@@ -93,6 +136,8 @@ pub struct Panel {
     pub left: usize,
     pub cells: usize,
     pub x: (f64, f64),
+    /// The values all of them have room for, where they share a y scale.
+    pub y: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +147,8 @@ pub struct Options {
     pub width: usize,
     /// The total line budget.
     pub height: Option<usize>,
+    /// The text is made plain ASCII afterwards: a mark must hold in it.
+    pub ascii: bool,
     pub title: Option<String>,
     pub unit: Option<String>,
     pub log: bool,
@@ -122,6 +169,8 @@ pub struct Options {
     pub stats: bool,
     /// Drawn by --follow: the subtitle should end with ` · live`.
     pub live: bool,
+    /// Keep a row index for interactive point readouts.
+    pub track_rows: bool,
     /// A sentence about the data under the subtitle (`--no-summary`).
     pub summary: bool,
     /// A close race of running totals stays as plain lines (`--no-gap`).
@@ -131,6 +180,13 @@ pub struct Options {
     /// Single values also where several jumpy series would be period means
     /// (`--raw`).
     pub raw: bool,
+    /// The chart as it was asked for: a line is one joined stroke through its
+    /// rows on an axis near them, and carries no mark that no flag asked for.
+    pub as_asked: bool,
+    /// Marks the chart picks itself (`--mark auto`).
+    pub own_marks: bool,
+    /// `--facet` asked for a panel for each group.
+    pub apart: bool,
     /// `--mark` specs, for line charts.
     pub annotations: Vec<String>,
     /// The two series are a run and the one before it (`--vs`).
@@ -151,6 +207,12 @@ pub struct Options {
     pub rows: Option<Rows>,
     /// The values are counts or totals per period, made from rows of events.
     pub tallied: bool,
+    /// Every missing value breaks its line.
+    pub every_gap: bool,
+    /// The values are means of periods: they do not add up.
+    pub period_means: bool,
+    /// The lines of a `--by` column are the means of several rows at each x.
+    pub group_means: bool,
     /// The end asked about (`--lead`): of bars, changes, ranges and lines.
     pub lead: Option<End>,
     /// Which way is good (`--better`).
@@ -160,8 +222,19 @@ pub struct Options {
     /// The x the changes are measured from (`--since`); `-inf` where no row is
     /// at or before what was asked.
     pub since: Option<f64>,
-    /// A level a line chart is measured against (`--target`).
+    /// The names of groups that go first, in this order (`--order`).
+    pub order: Vec<String>,
+    /// `--ci`: the interval of each bar's mean, by name.
+    pub intervals: std::collections::HashMap<String, interval::Interval>,
+    /// `--ci`: the band of each line of means.
+    pub bands: Vec<interval::Band>,
+    /// The file's order (`--as-is`): of the groups of a distribution, and of
+    /// the text axes of a heatmap.
+    pub as_is: bool,
+    /// A level a line chart or a scatter is measured against (`--target`).
     pub level: Option<f64>,
+    /// The line y = x is drawn under lines or points (`--target x`).
+    pub diagonal: bool,
     /// The time a line's level is to be reached by (`--due`).
     pub due: Option<f64>,
     /// Bars from zero, even where dots on a closer axis would be drawn.
@@ -170,9 +243,14 @@ pub struct Options {
     pub levels: bool,
     /// The values are a running total (`--cumulative`).
     pub cumulative: bool,
+    /// What the last look at a finished chart asked for ([`eye`]).
+    pub again: eye::Again,
     /// What each cell of a time folded by hour holds, set for that heat map
     /// alone.
     pub folded: Option<Folded>,
+    /// The rows of the file behind each row of a grid of counts
+    /// ([`crosstab::counted`]).
+    pub counted: Option<Vec<Vec<usize>>>,
 }
 
 /// The cells of a value folded onto weekday (or date) and hour.
@@ -185,6 +263,10 @@ pub struct Folded {
     pub each: Option<&'static str>,
     /// `total` or `mean`, and that figure for each row of the grid.
     pub side: (&'static str, Vec<Option<f64>>),
+    /// The rows of the file behind each row of the grid's own table.
+    pub rows: Vec<Vec<usize>>,
+    /// The column of the file that was folded; none where rows were counted.
+    pub value: Option<usize>,
 }
 
 /// How bars put the values of one name together.
@@ -203,6 +285,7 @@ impl Default for Options {
             panel: None,
             width: 80,
             height: None,
+            ascii: false,
             title: None,
             unit: None,
             log: false,
@@ -217,10 +300,14 @@ impl Default for Options {
             top: None,
             stats: false,
             live: false,
+            track_rows: false,
             summary: true,
             no_gap: false,
             overlay: false,
             raw: false,
+            as_asked: false,
+            own_marks: false,
+            apart: false,
             annotations: Vec::new(),
             versus: false,
             marks: Resolution::default(),
@@ -230,14 +317,24 @@ impl Default for Options {
             pooled: false,
             rows: None,
             tallied: false,
+            every_gap: false,
+            period_means: false,
+            group_means: false,
             lead: None,
             better: None,
             index: false,
             since: None,
+            order: Vec::new(),
+            intervals: Default::default(),
+            bands: Vec::new(),
+            as_is: false,
             level: None,
+            diagonal: false,
             due: None,
             folded: None,
+            counted: None,
             cumulative: false,
+            again: eye::Again::default(),
             surface: Surface::Plain,
             style: Style::Auto,
         }
@@ -274,7 +371,8 @@ impl Options {
     /// The end that goes first, is lit and leads the sentence: `--lead`, else
     /// the good end of `--better`, else the highest.
     pub(crate) fn leading(&self) -> End {
-        self.lead.unwrap_or(match self.better {
+        let asked = || subject::end(self.title.as_deref(), self.better?);
+        self.lead.or_else(asked).unwrap_or(match self.better {
             Some(Better::Lower) => End::Lowest,
             _ => End::Highest,
         })
@@ -335,11 +433,15 @@ impl Options {
             let lines = wrap_notes(&[text.to_string()], self.width);
             (whole && str_width(text) <= HEADLINE && lines.len() <= most).then_some(lines)
         };
+        if let Some(said) = &self.again.said {
+            return if said.is_empty() { Vec::new() } else { wrap_notes(std::slice::from_ref(said), self.width) };
+        }
         let text = match &self.unit {
             Some(unit) => without_phrase(&sentence(), unit),
             None => sentence(),
         };
-        headlines(&text).iter().find_map(|t| fits(t)).unwrap_or_default()
+        let text = eye::tidy(&text);
+        headlines(&text).iter().filter(|t| speech::whole(t)).find_map(|t| fits(t)).unwrap_or_default()
     }
 
     /// Whether a chart this tall breaks `--height` while the summary is one of
@@ -376,7 +478,7 @@ const HEADLINE_ROWS: usize = 3;
 
 /// What a headline may say of a sentence, the fullest first.
 fn headlines(sentence: &str) -> Vec<String> {
-    let clauses: Vec<&str> = sentence.split("; ").collect();
+    let clauses = speech::clauses(sentence);
     let lead = clauses[0];
     if lead.is_empty() {
         return Vec::new();
@@ -392,6 +494,11 @@ fn headlines(sentence: &str) -> Vec<String> {
     if last.starts_with("otherwise ") {
         said.push(sentence.to_string());
         said.extend(sentence.strip_suffix(", no clear trend").map(str::to_string));
+    }
+    // How far a line went, and the ends it reached on the way.
+    let bare = lead.split_once(", from ").is_some_and(|(_, ends)| ends.split_once(" to ").is_some_and(|(a, _)| !a.contains(' ')));
+    if clauses.len() == 2 && bare && (last.starts_with("high ") || last.starts_with("low ")) {
+        said.push(sentence.to_string());
     }
     said.push(lead.to_string());
     // That a figure is a mean is never left out: without it the figure is false.

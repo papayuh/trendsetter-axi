@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::hist::{
+    Columns,
     choose_bins, edge_labels, edge_text, humps, numbers, percentile, scaled, Bins, Span, HUGE,
     shaping, worked, LEVELS, MAX_CELLS_PER_BIN,
 };
@@ -170,6 +171,14 @@ fn shape(values: &[f64], bins: Bins, cells: usize) -> Shape {
     }
 }
 
+/// The column a panel shows the values of, and the group it keeps to.
+fn value_of(table: &Table, spec: &SplitSpec, name: &str) -> Option<(usize, Option<(usize, String)>)> {
+    match &spec.groups {
+        Groups::By { value, by } => Some((*value, Some((*by, name.to_string())))),
+        Groups::Columns(all) => all.iter().find(|&&c| table.columns[c].name == name).map(|&c| (c, None)),
+    }
+}
+
 fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, SplitMeta)> {
     let width = opts.width;
     let mut data = gather(table, &spec.groups);
@@ -188,14 +197,18 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
     let title = opts.title.clone().unwrap_or(title);
 
     // The groups with the most values, in an order of their own or by median.
-    let sizes: Vec<f64> = data.groups.iter().map(|g| g.values.len() as f64).collect();
+    // Those that were asked for are kept whatever their size.
+    let size = |g: &Group| if opts.order.contains(&g.name) { f64::MAX } else { g.values.len() as f64 };
+    let sizes: Vec<f64> = data.groups.iter().map(size).collect();
     let kept = fold::keep(&sizes, opts.top.unwrap_or(MOST).max(1));
     let mut all: Vec<Option<Group>> = data.groups.drain(..).map(Some).collect();
     let mut groups: Vec<Group> = kept.iter().filter_map(|&i| all[i].take()).collect();
     let left: Vec<Group> = all.into_iter().flatten().collect();
     if matches!(spec.groups, Groups::By { .. }) {
         let names: Vec<String> = groups.iter().map(|g| g.name.clone()).collect();
-        if let Some(places) = order::natural(&names) {
+        if opts.as_is {
+            // As they come in the file.
+        } else if let Some(places) = order::natural(&names) {
             let mut all: Vec<Option<Group>> = groups.into_iter().map(Some).collect();
             groups = places.iter().filter_map(|&i| all[i].take()).collect();
         } else {
@@ -203,6 +216,7 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
             groups.sort_by(|a, b| median(a).total_cmp(&median(b)));
         }
     }
+    order::listed(&mut groups, &opts.order, |g| &g.name);
 
     let (unit, word) = match &opts.unit {
         Some(u) => {
@@ -285,6 +299,13 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
         return Ok(rows_of(table, spec, opts, &data, &groups, &left, cuts, &title, (unit, word.as_deref())));
     }
 
+    // A few groups share the plot, a colour each, unless panels are asked for.
+    let over = opts.as_asked
+        && opts.surface == Surface::Colour
+        && !(opts.apart || own || spec.free)
+        && matches!(spec.groups, Groups::By { .. })
+        && (2..=super::over::MOST).contains(&groups.len());
+
     let total: usize = groups.iter().map(|g| g.values.len()).sum();
     let mut parts = Vec::new();
     if matches!(spec.groups, Groups::By { .. }) {
@@ -294,7 +315,9 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
         let bins = &shapes[0].bins;
         parts.push(format!("bins of {}", show(scaled(bins.units, bins.exp))));
     }
-    if groups.len() > 1 {
+    if over {
+        parts.push("in each bin the smaller count stands in front".to_string());
+    } else if groups.len() > 1 {
         let what = if shared { "one height scale" } else { "each at its own height" };
         parts.push(what.to_string());
     }
@@ -354,6 +377,7 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
         words::groups(&all, &show)
     });
 
+    let labels = panel_labels(&groups, opts, &mut notes);
     // A line of numbers and the columns for each group, and the axis.
     let n = groups.len();
     let axes = if own { n } else { 1 };
@@ -362,8 +386,9 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
             let above = 2 + rows::lines(&parts, width) + summary.len();
             let after = rows::lines(&notes, width);
             let after = after + usize::from(after > 0);
-            (h.saturating_sub(above + after + axes + n) / n).clamp(2, 40)
+            (h.saturating_sub(above + after + axes + n) / if over { 1 } else { n }).clamp(2, 40)
         }
+        None if over => 12,
         None => match n {
             1 | 2 => 6,
             3 => 5,
@@ -371,16 +396,27 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
             _ => 3,
         },
     };
-    let body = n * (1 + tall) + axes;
+    let body = if over { n + tall + axes } else { n * (1 + tall) + axes };
     let rows::Page { mut canvas, top } = rows::page(&title, &parts, &summary, body, &notes, width);
 
     let mut panels = Vec::with_capacity(n);
     let mut row = top;
+    if over {
+        for (i, (group, shape)) in groups.iter().zip(&shapes).enumerate() {
+            head(&mut canvas, row + i, &format!("  {}", labels[i]), group, shape, &show);
+            canvas.put(0, row + i, '■', Role::Mark, Some(i));
+        }
+        row += n;
+        let counts: Vec<&[usize]> = shapes.iter().map(|s| s.counts.as_slice()).collect();
+        super::over::paint(&mut canvas, (row, tall), &counts, shapes[0].cells, most);
+    }
     for (i, (group, shape)) in groups.iter().zip(&shapes).enumerate() {
-        head(&mut canvas, row, group, shape, &show);
-        row += 1;
-        let full = if shared { most } else { peaks[i] };
-        for (bin, &count) in shape.counts.iter().enumerate() {
+        if !over {
+            head(&mut canvas, row, &labels[i], group, shape, &show);
+            row += 1;
+        }
+        let full = if shared || over { most } else { peaks[i] };
+        for (bin, &count) in shape.counts.iter().enumerate().filter(|_| !over) {
             let exact = count as f64 / full as f64 * (tall * 8) as f64;
             let eighths = (exact.round() as usize).max(usize::from(count > 0));
             for up in 0..eighths.div_ceil(8) {
@@ -391,9 +427,20 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
                 }
             }
         }
-        if opts.surface == Surface::Colour {
+        if opts.surface == Surface::Colour && !over {
             let w = shape.bins.count * shape.cells;
             paint_panel(&mut canvas, (0, row), w, tall, true);
+        }
+        if let Some((column, of)) = value_of(table, spec, &group.name) {
+            let edges = (0..=shape.bins.count).map(|e| shape.bins.edge(e)).collect();
+            let bins = Columns { column, edges, right: shape.bins.right, cells: shape.cells };
+            let place = (0, row, shape.bins.count * shape.cells, tall);
+            if !over {
+                canvas.lies_under(place, crate::under::Panel { of, under: bins });
+            } else if i == 0 {
+                let groups = groups.iter().zip(&shapes).map(|(g, s)| (g.name.clone(), s.counts.clone())).collect();
+                canvas.lies_under(place, super::over::Bins { under: bins, groups });
+            }
         }
         panels.push(Panel {
             name: group.name.clone(),
@@ -405,7 +452,9 @@ fn draw(table: &Table, spec: &SplitSpec, opts: &Options) -> Result<(Frame, Split
             h: tall,
             full,
         });
-        row += tall;
+        if !over || i + 1 == n {
+            row += tall;
+        }
         if own || i + 1 == n {
             for (edge, label) in edge_labels(&shape.bins, shape.cells, width) {
                 let at = edge * shape.cells;
@@ -505,6 +554,7 @@ fn rows_of(
         words::groups(&all, &show)
     });
 
+    let labels = panel_labels(groups, opts, &mut notes);
     let tall = cuts.count();
     let n = groups.len();
     let body = n * (1 + tall) + (n - 1);
@@ -513,7 +563,7 @@ fn rows_of(
     let mut row = top;
     for (i, (group, bars)) in groups.iter().zip(&all).enumerate() {
         let median = percentile(&group.values, 0.5);
-        let name = truncate(&group.name, width / 3);
+        let name = &labels[i];
         let numbers = format!(
             "{} {} · median {}",
             group_thousands(&group.values.len().to_string()),
@@ -526,8 +576,8 @@ fn rows_of(
                 _ => show(worked(&group.values, median).replace(',', "").parse().unwrap_or(median)),
             },
         );
-        canvas.text(0, row, &name, Role::Empty, None);
-        canvas.text(str_width(&name) + 2, row, &numbers, Role::Subtitle, None);
+        canvas.text(0, row, name, Role::Empty, None);
+        canvas.text(str_width(name) + 2, row, &numbers, Role::Subtitle, None);
         row += 1;
         let full = if shared { most } else { peaks[i] };
         let lit: Vec<bool> = (0..tall).map(|b| b == cuts.of(median)).collect();
@@ -580,10 +630,21 @@ fn listed(bins: &Bins, counts: &[usize]) -> String {
     all.join(", ")
 }
 
+fn panel_labels(groups: &[Group], opts: &Options, notes: &mut Vec<String>) -> Vec<String> {
+    let cells = opts.width / 3;
+    if opts.surface == Surface::Plain {
+        let names: Vec<_> = groups.iter().map(|g| g.name.clone()).collect();
+        rows::panel_labels(&names, cells, opts, notes)
+    } else {
+        groups.iter().map(|g| truncate(&g.name, cells)).collect()
+    }
+}
+
 /// The name of a group and its numbers, as many as fit.
 fn head(
     canvas: &mut crate::canvas::Canvas,
     row: usize,
+    name: &str,
     group: &Group,
     shape: &Shape,
     show: &dyn Fn(f64) -> String,
@@ -601,11 +662,10 @@ fn head(
         format!("median {}", show(percentile(&group.values, 0.5))),
     ];
     numbers.extend(fullest);
-    let name = truncate(&group.name, width / 3);
-    let room = width - str_width(&name) - 2;
+    let room = width - str_width(name) - 2;
     while numbers.len() > 1 && str_width(&numbers.join(" · ")) > room {
         numbers.pop();
     }
-    canvas.text(0, row, &name, Role::Empty, None);
-    canvas.text(str_width(&name) + 2, row, &numbers.join(" · "), Role::Subtitle, None);
+    canvas.text(0, row, name, Role::Empty, None);
+    canvas.text(str_width(name) + 2, row, &numbers.join(" · "), Role::Subtitle, None);
 }

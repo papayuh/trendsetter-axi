@@ -1,7 +1,7 @@
 # trend
 
-trend reads a CSV, TSV, JSON, JSON lines or log file and draws a chart as terminal text.
-It is one Rust binary with no dependencies.
+trend reads a CSV, TSV, Parquet, JSON, JSON lines or log file, also gzipped, and draws a chart
+as terminal text or saves it as PNG or SVG. It is one Rust program that needs nothing beside it.
 
 ## Install
 
@@ -19,7 +19,9 @@ trend [KIND] [FILE] [options]
 With no KIND, trend picks one. With no FILE, it reads stdin. See `trend --help`;
 `--version` prints the version. `-w N` or `--width N` sets the width (40 to 200
 columns; else the terminal's, else 80) and `--height N` the height. `--where
-COL=VAL` keeps only those rows (`COL!=VAL` the others; it may repeat).
+COL=VAL` keeps only those rows (`COL!=VAL` the others; it may repeat). Two values
+of one column mean either; `>=`, `<=`, `>` and `<` bound numbers and times.
+`--na VALUE` names a code for missing, such as `-999` or `?` (it may repeat).
 
 A `-y` can be worked out of two columns: `-y 'a/b'`, also `a*b`, `a+b`, `a-b`,
 with a number on one side if wanted. A column that has that very name wins. A
@@ -30,7 +32,9 @@ one side is never scaled by the tool; write it yourself as `100*a/b`, `a/b*100`
 or `a*100/b`. `--sum` on a ratio over rows that share a name is refused.
 `tests/ratios.rs` and `tests/ids.rs` hold this.
 
-A column nobody named is never added up. `bar` with no `-y`, where a name stands
+A column nobody named is never added up. `heat -x A -y B` with no `-z` counts
+the rows of each pair, unless each pair has one row: then the last number column
+is its value, and a note names it. `bar` with no `-y`, where a name stands
 on several rows, counts the rows, except that the one number column beside ids
 is added up when its name says it holds counts (`count`, `n`, `hits`,
 `*_total`). With no kind, a file whose only numbers are ids has its rows counted
@@ -99,7 +103,15 @@ say what was done to fit the data in.
 
 ## Lines
 
-In colour, several series are lines of braille dots, each in its own colour: every
+A line is a joined stroke through its rows, each series in its own colour, on an
+axis that starts near the lowest value. Nothing is averaged, split into panels or
+marked unless a flag asks: `--auto`, `--facet COL`, `--mark auto`. Two
+exceptions, and the chart says both: with several rows at each x and `-x` and
+`-y` named, the line is their mean there (`--by COL` for a line each), and with
+over 50 rows of a series to a column it is the mean of each day, week or longer
+that fits (`--raw` for every row).
+
+`--fine` draws lines of braille dots: every
 dot column is joined to the next, so a line reads as one line, and it passes
 through every value: a dot column that holds several is lit from the lowest to
 the highest, however many it holds. Only a noisy series (see below) with more
@@ -120,7 +132,7 @@ heavy, double, dashed), drawn on the rows; a lone line that is calm and gentle
 enough is placed inside the row, in steps finer than a row. `--style stroke` draws these strokes in colour too. The
 `--stats` says how near the values a line is, at worst.
 
-One series on an axis that starts at zero is, in colour, an area where every
+With `--auto`, one series on an axis that starts at zero is, in colour, an area where every
 column holds one value at most: one tone from the value down to zero, placed to
 an eighth of a row. Otherwise it is a line.
 `--style stroke`, `area` or `block` picks the mark. `block` is finer than a stroke
@@ -189,7 +201,7 @@ finding none does not show there is none. `tests/levels.rs` holds this.
 With several series, two columns not known to share a unit are each told of
 alone and never compared: the unit is shared by `--by` groups, by `--unit`, or by
 a unit word, currency or percent sign the names and values have in common. Three
-or more are taken for one measure. Where one series has a peak far above, or a
+or more are not ranked either: the sentence says where each went. Where one series has a peak far above, or a
 low far below, everything else, the sentence leads with it: `ap-south peaked at
 7.71% on Dec 17, 06:00; no other series went above 0.79%; all three end between
 0.45% and 0.64%`. In colour, when the other series then lie too close to tell
@@ -212,10 +224,10 @@ of all values or more in the first bin, or leave values off the chart, and all
 values are above zero, the bins double in width and are drawn as rows with range,
 count and share. No value is left out. `--log` asks for those rows, `--bins N`,
 `--even` or `--linear` for equal bins. Where the largest 5% of the values hold
-over half of a total that means something, the sentence says so. Values in two
-clear clusters are told as two groups (`371 values around 498.3 g and 266 around
-509.7 g`), and so are values that form two humps (`one around 23.5 (about 31% of
-the values), one around 35.8; few lie near 29`). A long unit is said once in a
+over half of a total that means something, the sentence says so. It speaks of two
+groups only where next to nothing lies between them, with the counts: a dip
+alone may be round numbers. From 2,000 values on a bin is as narrow as a column
+of the plot. A long unit is said once in a
 sentence. `--target N` is a limit: the sentence
 leads with the share over it, and `--better higher` with the share under it.
 With `--by` all groups have the same bins. `tests/requests_hist.rs` holds this.
@@ -235,19 +247,27 @@ and says so, so the axis does not run past it.
 
 ## Scatters
 
-An axis whose values crowd at the low end (the median in the lowest fifth of the
-range) and whose most is 20 times its least gets a log scale by itself, and the
-subtitle says so. `--log` asks for one on the crowded axes, else on those that
+An axis whose most is 100 times its least, and whose middle half would lie in
+under 4% of a plain axis, gets a log scale by itself, and the
+subtitle says so. Distributions follow the same rule. Not so for values from 0 to 1 that reach past 0.5: scores and
+shares keep a plain axis, here and in the distributions and `range`, until
+`--log` is given. `--log` asks for one on the crowded axes, else on those that
 span a factor of 10; `--logx` and `--logy` force one, `--linear` none. Where the
 rows have names (the one text column with a different value in each that holds
 neither ids nor codes such as `L325`, or `--label COL`),
 the points furthest above and below the straight line of best fit are named;
 `--stats` prints the line and the distances.
 
-With `--by` 2 to 4 groups each has a small panel on shared scales, and the
+The key of `--by` runs in the order of the names where they have one (0 to 9,
+Mon to Sun), else from the largest group. Groups 9 to 16 take the eight colours
+again with hollow dots, `○` in the key; past 16 the rest share one grey and a note
+says how many. Plain text has no colours to tell groups apart.
+
+`--by` gives each group a colour on one plot. With `--facet` 2 to 4 groups each has a small panel on shared scales, and the
 sentence gives the slope of a straight-line fit for each, per a round step of x
-(`falls about 1,400 per 20,000 km`), or `hardly changes` for a flat one;
-`--overlay` keeps one plot. The points named in the sentence are named beside their dots, else
+(`falls about 1,400 per 20,000 km`), or `hardly changes` for a flat one.
+Where 5,000 points or more fill the plot, the number in each cell is drawn as by
+`trend density`, and a note says so; `--raw` draws the dots. The points named in the sentence are named beside their dots, else
 the dot takes a digit that a line under the plot spells out.
 
 With no `-y` and no `-z` a heat map over times counts the rows.
@@ -260,9 +280,9 @@ unless named. Wherever a cell holds several rows the subtitle says average or to
 ## What the sentence answers
 
 A calm series with more than one turn of at least a quarter of its range is
-told as its path, each turn marked: `From 2.03 in Jan 2016 up to 2.96 in May
-2018, down to 1.77 in Apr 2020, ...; ends at 3.32`. At most five turns are
-named, the largest, then `among other turns`.
+told as its path, each turn marked: `rose from 2.03 in Jan 2016 to 2.96 in May
+2018, fell to 1.77 in Apr 2020 and ended at 3.32`. At most two turns are named,
+each the furthest value the series reached since the one before it.
 
 Two series of one unit that cross or run close are told by their relation:
 `opened was above closed in 7 of 15 weeks, most on Nov 9 (131 against 69);
@@ -329,7 +349,7 @@ of, or that it is on track. Where those days hold under 4 rows, the last 8 give
 the rate. Where the rate since the first row lands more than a tenth of the
 remaining gap from it, both are said.
 
-A lone series of 60 rows or more that goes to and fro by more than half of what
+With `--auto`, a lone series of 60 rows or more that goes to and fro by more than half of what
 its periods differ by is drawn as period means, and its change is told from the
 first whole period to the last, never from two single rows. A period at either
 end that holds under half the usual rows is left out. A series under 30
@@ -459,6 +479,8 @@ is not guessed at: an x where it has no value is left out and counted.
 
 ## Jumpy series
 
+All of this is what `--auto` does; without it every row is drawn.
+
 Two or more series on one plot are drawn by one rule. Where jumpy lines run
 over each other (a pair changes places four times or more) and each series has
 at most 240 values, every line is the mean of whole periods instead (7 days, 24
@@ -481,14 +503,14 @@ are skewed), and a step that two or more share is told once: `all 3 rose on Dec
 
 ## Panels
 
-More than four `--by` series become small panels on shared scales. `--overlay`
-keeps them on one plot. `--free` gives each panel its own scale. `--facet COL`
-asks for panels directly.
+`--by` series share one plot. Of more than eight the eight highest are drawn and a
+note names the rest. `--facet COL` gives each a small panel
+on shared scales, `--free` its own scale.
 
 ```sh
 trend line gallery/data/regions.csv -x month -y sales --by region
-trend line gallery/data/regions.csv -x month -y sales --by region --free
-trend line gallery/data/regions.csv -x month -y sales --by region --overlay
+trend line gallery/data/regions.csv -x month -y sales --facet region
+trend line gallery/data/regions.csv -x month -y sales --facet region --free
 ```
 
 ## Themes
@@ -496,8 +518,9 @@ trend line gallery/data/regions.csv -x month -y sales --by region --overlay
 `--theme ember` (dark, the default), `ink` (quiet dark) or `paper` (light). `dark`
 and `light` still work. Colour output is a painted card in xterm-256 colours.
 On a terminal the output is colour; in a pipe it is plain text. `--color always`
-or `never` overrides. `--format text`, `ansi` or `runs` picks the output itself:
-plain text, colour codes, or coloured runs as JSON.
+or `never` overrides. `--format text`, `ansi`, `runs` or `live` picks the output itself:
+plain text, colour codes, coloured runs as JSON, or, for the chats, what lies under
+each cell of the chart as JSON.
 
 ## Kinds
 
@@ -512,6 +535,53 @@ trend spark gallery/data/metrics.csv
 
 The others: `change` (before and after per name), `range` (the spread per name),
 `timeline` (what ran when) and `checks` (pass or fail, run after run).
+
+`fit` draws a least-squares line through one number against another, on linear
+axes: `trend fit gallery/data/ads.csv -x spend -y revenue`.
+A scatter is read against a line with `--target`: `--target 0` for residuals,
+`--target x` for y = x, as for predicted against actual. The sentence counts the
+points on each side. `trend line roc.csv -x fpr --target x` is a ROC curve with
+its diagonal. On log axes the line still goes through equal values.
+`qq` sets one column of numbers against the quantiles of a normal, with a line
+through the quartiles: `trend qq gallery/data/commute.csv -y minutes`.
+
+`overview` is the first look at a file: a line per column with its type, the
+percent missing, a small histogram with low, median and high, or the top three
+names, and two charts to try next: `trend overview gallery/data/cars.csv`. A file
+passed alone gets it where no one chart fits its columns (that was an error
+before, exit code 2). `-y a,b` keeps some columns, `--top N` shows more than 30.
+
+How values are spread, per name with `-x`: `violin` (the density), `ridge` (one
+hill behind the other), `box` (quartiles and whiskers), `swarm` (every value a
+dot) and `ecdf` (the percent at or below each value).
+
+For two numeric columns (or time on x), `trend density FILE -x X -y Y --by GROUP`
+shows a labelled panel per group with shared axes and one count key. `--top N`
+limits the panels; the chart counts the groups left out and their points, and names
+the largest four.
+
+`trend pairs FILE -y a,b,c` is a scatterplot matrix of two to four columns of
+numbers, in the order named: a scatter of every pair under the diagonal, how each
+column is spread on it. A column keeps one domain, that of all its values. A
+scatter uses the rows that hold both its columns, and says how many. It never picks
+columns by itself, and says which width it needs where there is too little.
+
+`trend survival FILE -x TIME -y EVENT` draws the share still without an event, by
+the Kaplan–Meier estimate. `-x` is the time that passed for a row, a number of 0 or
+more; `--unit` says in what (`days`). `-y` is `1` where the event came (failed) and
+`0` where the row was last seen without it (censored). A censored row counts among
+those at risk until then, is marked `+`, and never lowers the curve; at a tied time
+the fall is worked out before anyone is taken away. Rows with a blank cell are left
+out and counted; any other code and a time below zero are refused. `--by` gives each
+group its own curve on shared axes, four or `--top N` of them, the largest, and says
+what is not drawn. `--stats` lists those at risk, the events, the censored and the
+estimate at each time, or past 40 times at the first 40 with an event. No confidence
+band is drawn and no test is made.
+
+```sh
+trend pairs gallery/data/homes.csv -y sqft,age_years,price_k
+trend survival gallery/data/drives.csv -x days -y failed --by model --unit days
+```
 
 ```sh
 trend bar gallery/data/endpoints.csv -x endpoint -y p95_ms --unit ms -w 72 --color never
@@ -612,7 +682,7 @@ of deaths per decade`) and a note how many rows it holds (`each decade holds 10
 years; the 1900s hold 9 and the 2010s 8 (rows run to 2017)`). The sentence
 tells the change from the first period to the last, then the highest and the
 lowest: `deaths fell 89% from 499,761 in the 1900s to 56,869 in the 2010s (8
-years); highest 872,629 in the 1920s, lowest 52,761 in the 1990s`. Bars are
+years); the highest was 872,629 in the 1920s, the lowest 52,761 in the 1990s`. Bars are
 never scaled to thousands: they stand upright where every whole figure fits, and
 lie in rows where one does not. A period with no value is `–`. A first or last
 period that the rows do not reach the end of says how many it holds, and its
@@ -661,7 +731,21 @@ whose values add up also says `the 12 shown hold 42% of the total`.
 
 Bars whose names have no order of their own are drawn largest first; `--sort`
 does that whatever the names are, `--as-is` keeps the file's order, and `--top N`
-sets how many are drawn.
+sets how many are drawn. `--order Fair,Good,'Very Good'` puts those names first, as
+listed, and the rest after them in the order they had. It works for bars, hist, box,
+violin, ridge, swarm, ecdf, the rows of a heat map and the key and panels of a
+scatter; a name the data lacks is an error that lists the real ones. `--as-is`
+works for the distributions too.
+
+`--ci` on bars of means adds the 95% t interval of each: a whisker over the end of
+the bar and `2.735 ± 0.491` for its value. On lines with several rows at an x it
+draws the mean at each x with its interval as a faint band. Without `--ci` such
+lines are drawn as before, through every row. Under 3 rows there is no interval,
+and a note says so. A note says which intervals overlap and nothing about what that
+proves; `--stats` lists the ends.
+
+A `heat` axis of weekdays or months reads Monday or January first; `trend heat
+--as-is` keeps the order the text comes in.
 
 ## Which option is best
 
@@ -678,7 +762,7 @@ p50, p95 and p99. `--stats` gives both kinds of numbers.
 
 `trend bar FILE -x TIME --by COL --per P` (or `line`; P is `day` to `year`) draws the rows of each
 group counted in each period as lines, and `-y COL --sum` their totals: at most
-six lines, the smaller groups together as `other` (past four as panels). A first or last period that
+six lines, the smaller groups together as `other`. A first or last period that
 the rows do not reach (short by more than a tenth of it, or a week) is left out,
 and a note says so.
 
@@ -725,6 +809,42 @@ Platform  ███████████████████████�
 Security  ██████████████████▉ 0.70                       98,000  140,000
 Research  ██████████████▊ 0.55                           41,000   75,000
 ```
+
+## Save a picture
+
+`trend line gallery/data/revenue.tsv --theme paper --out revenue.svg` saves the
+same chart alongside its terminal output. Use `.svg` for scalable text and
+marks in documents, or `.png` for slides and messages. Pick a new path: trend
+won't overwrite a file. PNGs render without an external charting program.
+
+Parquet files are read by signature, even without `.parquet` in the filename.
+Flat tables support nulls, dictionary encoding, dates and timestamps, with
+uncompressed, Snappy, Zstandard, gzip and LZ4 pages. Nested fields and binary
+cells are reported as unsupported rather than shown as misleading values.
+
+## Explore
+
+`trend explore FILE`, with any kind and options, opens the same chart full screen
+(macOS and Linux). The cross moves with the arrows or the mouse and the line below
+reads out the rows it is on.
+
+| Key | What it does |
+|---|---|
+| `+` `-`, wheel | zoom; `[` `]`, shift and arrows, or a drag along the x axis move the window |
+| `space`, move, `space`, or drag | pick a range: count, mean, median, spread |
+| `enter`, `w` | zoom to the picked rows, or write them to a CSV; a file that exists is asked about first |
+| `k` `x` `y` `g` `l` `f` | change the kind, x, y, group, log scale; filter a column |
+| `u` `U` `r` | undo, redo, back to the start |
+| `c` | copy the `trend` command that draws this chart |
+| `p` `P` | save the displayed chart to `chart.png` or `chart.svg` (numbered if taken) |
+| `q` | leave: the still chart and its command stay in the terminal |
+
+Without a terminal it draws the still chart and says so. `line`, `scatter`, `bar`,
+`hist`, `violin`, `box`, `swarm`, `ridge`, `density`, `calendar`, `heat`, `candle`,
+`waterfall`, `treemap` and `bump` read out their rows, `ecdf` its counts and `corr` its pairs;
+in a calendar a range runs from day to day. A range of tiles is whole tiles, each row once. Left and right turn a `surface`. Other
+kinds, and forms that cannot say which rows lie under a cell, say that. A new kind gives its read-out with one call, described in `src/under.rs`; marks that know their rows one by one use `src/hits.rs`.
+`tests/explore.rs` holds this.
 
 ## Tail, compare, annotate
 

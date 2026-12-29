@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trendsetter-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Terminal charts: render matplotlib figures and SVG as unicode text"
 readme = "PYTHON.md"
 requires-python = ">=3.10"

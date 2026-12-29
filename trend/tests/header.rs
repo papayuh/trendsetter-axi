@@ -33,24 +33,24 @@ fn every_kind_says_its_sentence_under_the_subtitle() {
     // (arguments, data, rows of header before the sentence, the sentence)
     let cases: [(&[&str], &str, usize, &str); 5] = [
         (
-            &["line"],
+            &["line", "--auto"],
             LINE,
             2,
-            "api high 140 on Nov 2, low 95 on Nov 3",
+            "api peaked at 140 on Nov 2, with a low of 95 on Nov 3",
         ),
         (&["bar"], BAR, 2, "b is higher: 3 against 1 for a"),
         (
             &["hist"],
             HIST,
             2,
-            "half are between 2 and 4",
+            "half are between 1.75 and 3.75",
         ),
         (&["scatter"], SCATTER, 2, "b falls as a rises"),
         (
             &["heat"],
             HEAT,
             1,
-            "highest 2 at 10:00, Tue",
+            "10:00, Tue is highest at 2",
         ),
     ];
     for (args, data, row, sentence) in cases {
@@ -98,7 +98,7 @@ fn panels_speak_of_every_series() {
 fn a_series_that_never_changes_is_not_ranked() {
     let data = "x,up,same\n1,5,0\n2,9,0\n";
     let out = trend(&["line", "-y", "up,same"], data);
-    assert_eq!(out.lines().nth(2), Some("up rose 80% from 5 to 9"), "{out}");
+    assert_eq!(out.lines().nth(2), Some("up went from 5 to 9, same from 0 to 0"), "{out}");
     let data = "x,a,b,same\n1,5,7,100\n2,9,8,100\n";
     let out = trend(&["line", "-y", "a,b,same"], data);
     assert_eq!(out.lines().nth(2), Some("a ends 1 above b: 9 against 8"), "{out}");
@@ -108,7 +108,7 @@ fn a_series_that_never_changes_is_not_ranked() {
 fn a_time_is_as_short_as_the_range_allows() {
     let said = |times: [&str; 3]| {
         let data = format!("t,v\n{},1\n{},9\n{},2\n", times[0], times[1], times[2]);
-        let out = trend(&["line"], &data);
+        let out = trend(&["line", "--auto"], &data);
         let line = out.lines().nth(2).unwrap().to_string();
         // Where the high of 9 is: `at` a time, `on` a day.
         let (_, high) = line.split_once(" to 9 ").unwrap();
@@ -126,7 +126,7 @@ fn a_time_is_as_short_as_the_range_allows() {
 fn a_flattened_panel_is_offered_its_own_scale() {
     let hint = "hint: --free gives each panel its own scale";
     let data = |least: u32| format!("x,s,v\n1,a,100\n2,a,90\n1,b,{least}\n2,b,1\n");
-    let facet = ["line", "-x", "x", "--facet", "s", "-y", "v"];
+    let facet = ["line", "--auto", "-x", "x", "--facet", "s", "-y", "v"];
     let trend = |args: &[&str], data: &str| trend(&[args, &["--stats"]].concat(), data);
     assert!(trend(&facet, &data(24)).contains(hint));
     assert!(!trend(&facet, &data(25)).contains(hint));
@@ -136,7 +136,7 @@ fn a_flattened_panel_is_offered_its_own_scale() {
     for s in ["c", "d", "e"] {
         many.push_str(&format!("1,{s},50\n2,{s},60\n"));
     }
-    let by = ["line", "-x", "x", "--by", "s", "-y", "v"];
+    let by = ["line", "--auto", "-x", "x", "--by", "s", "-y", "v"];
     assert!(trend(&by, &many).contains(hint));
     let free = trend(&[&by[..], &["--free"]].concat(), &many);
     assert!(free.contains("each panel on its own scale"), "{free}");
@@ -200,12 +200,12 @@ fn the_freed_rows_go_to_the_plot() {
 fn a_long_sentence_loses_a_clause_never_part_of_a_number() {
     let name = "requests_per_second_of_the_public_interface";
     let data = format!("x,{name}\n1,100\n2,900\n3,200\n");
-    let out = trend(&["line", "-w", "40"], &data);
+    let out = trend(&["line", "--auto", "-w", "40"], &data);
     let text = out.lines().collect::<Vec<_>>().join(" ");
     // The name alone is wider than the chart: no sentence rather than a cut one.
     assert!(!text.contains("rose"), "{out}");
     let data = "x,latency_of_the_public_interface\n1,100\n2,90000\n3,200\n";
-    let out = trend(&["line", "-w", "40"], data);
+    let out = trend(&["line", "--auto", "-w", "40"], data);
     assert_eq!(
         out.lines().skip(2).take(2).collect::<Vec<_>>(),
         // `; ends at 200` would need a third line.
@@ -317,7 +317,7 @@ fn by_series(n: usize) -> String {
 #[test]
 fn many_series_become_panels() {
     let line = |n: usize, more: &[&str]| {
-        let mut args = vec!["line", "-x", "x", "-y", "v", "--by", "s"];
+        let mut args = vec!["line", "--auto", "-x", "x", "-y", "v", "--by", "s"];
         args.extend(more);
         trend(&args, &by_series(n))
     };
@@ -331,7 +331,7 @@ fn many_series_become_panels() {
         joined.contains("5 series as panels"),
         "{out}"
     );
-    let facet = trend(&["line", "-x", "x", "-y", "v", "--facet", "s"], &by_series(5));
+    let facet = trend(&["line", "--auto", "-x", "x", "-y", "v", "--facet", "s"], &by_series(5));
     // Up to the notes, which differ.
     let drawn = facet.split("drawn within").next().unwrap().trim_end();
     assert!(out.starts_with(drawn), "{out}{facet}");
@@ -345,4 +345,26 @@ fn many_series_become_panels() {
     let out = line(5, &["--top", "3"]);
     assert!(!out.contains("as panels"), "{out}");
     assert!(out.replace('\n', " ").contains("not shown: s0, s1 (lowest peaks)"), "{out}");
+}
+
+#[test]
+fn a_line_by_group_counts_the_blank_ones_and_titles_itself_in_words() {
+    let data = "date,team_name,p50_ms\n2026-01-01,,1\n2026-01-02,,2\n2026-01-01,(none),3\n2026-01-02,(none),4\n";
+    let out = trend(&["line", "-x", "date", "-y", "p50_ms", "--by", "team_name", "--unit", "ms"], data);
+    assert!(out.starts_with("p50 by team name\n"), "{out}");
+    assert!(out.contains("2 rows have no team name"), "{out}");
+    assert!(out.contains("(no team name)") && out.contains("(none)"), "{out}");
+}
+
+#[test]
+fn panels_of_lines_count_the_blank_group_too() {
+    let mut data = String::from("date,region,v\n");
+    for region in ["", "a", "b", "c", "d"] {
+        for day in 1..=3 {
+            data.push_str(&format!("2026-01-0{day},{region},{day}\n"));
+        }
+    }
+    let out = trend(&["line", "-x", "date", "-y", "v", "--by", "region"], &data);
+    assert!(out.contains("3 rows have no region"), "{out}");
+    assert!(out.contains("(no region)"), "{out}");
 }

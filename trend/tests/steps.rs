@@ -55,7 +55,7 @@ fn line<'a>(out: &'a str, head: &str) -> &'a str {
 fn two_sharp_steps_are_marked_with_their_sizes_and_both_are_told() {
     // 400.0.. then 600.0.. from row 60, 450.0.. from row 100.
     let v = levels(&[(60, 400.0), (40, 600.0), (40, 450.0)]);
-    let out = chart(&v, hash, &[]);
+    let out = chart(&v, hash, &["--auto"]);
     // Rows 59 and 60 are 400.2 and 600; rows 99 and 100 are 600 and 450.1.
     assert_eq!((v[59], v[60], v[99], v[100]), (400.2, 600.0, 600.0, 450.1));
     for said in [
@@ -75,7 +75,7 @@ fn two_sharp_steps_are_marked_with_their_sizes_and_both_are_told() {
 
 #[test]
 fn a_lone_step_is_told_from_what_to_what() {
-    let out = chart(&levels(&[(60, 400.0), (60, 300.0)]), hash, &[]);
+    let out = chart(&levels(&[(60, 400.0), (60, 300.0)]), hash, &["--auto"]);
     let said = "kb fell 100.2 KB at Nov 8, 12:00, from 400.2 to 300";
     assert!(out.contains(said), "{out}");
     assert!(out.contains("−100.2 KB, Nov 8, 12:00 · c00003c"), "{out}");
@@ -88,7 +88,7 @@ fn rows_are_named_only_by_a_column_of_different_short_values() {
         &(|i: usize| format!("v{}", i % 7)) as &dyn Fn(usize) -> String,
         &|i| format!("a commit message far too long {i}"),
     ] {
-        let out = chart(&v, id, &[]);
+        let out = chart(&v, id, &["--auto"]);
         assert!(out.contains("−100.2 KB, Nov 8, 12:00"), "{out}");
         assert!(!out.contains(" · v") && !out.contains("(commit"), "{out}");
     }
@@ -212,7 +212,7 @@ fn five_yearly(v: &[f64]) -> String {
 #[test]
 fn a_smooth_decline_in_few_rows_is_no_step() {
     let out = five_yearly(&[6.49, 6.77, 6.84, 6.88, 6.74, 6.32, 5.54, 4.48, 3.61, 3.22, 2.81]);
-    assert!(out.contains("v fell 57% from 6.49 to 2.81"), "{out}");
+    assert!(out.contains("v fell 57%, from 6.49 to 2.81"), "{out}");
     assert!(!out.contains("steps ") && !out.contains("step:") && !out.contains("about"), "{out}");
 }
 
@@ -280,7 +280,7 @@ fn the_columns_line_makes_the_exception_the_note_makes() {
             format!("{i},{v}\n")
         })
         .collect();
-    let args = ["line", "-w", "80", "--color", "never", "--stats"];
+    let args = ["line", "--auto", "-w", "80", "--color", "never", "--stats"];
     let out = drawn(&args, &format!("t,v\n{rows}"));
     let words = out.split_whitespace().collect::<Vec<_>>().join(" ");
     let columns = line(&out, "columns: ");

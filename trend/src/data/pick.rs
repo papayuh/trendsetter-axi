@@ -17,17 +17,35 @@ pub fn split(spec: &str) -> Option<(&str, &str, bool)> {
     })
 }
 
-/// Keep the rows whose `column` is `wanted` (`equal`) or is anything else. A
+/// `COL>=V`, `COL<=V`, `COL>V` or `COL<V` as the column's name, the bound and
+/// how it is written. `None` for the other conditions.
+pub fn split_bound(spec: &str) -> Option<(&str, &str, &str)> {
+    let at = spec.find(['=', '<', '>'])?;
+    let long = spec[at..].starts_with(">=") || spec[at..].starts_with("<=");
+    if spec[at..].starts_with('=') {
+        return None;
+    }
+    let (sign, value) = spec[at..].split_at(if long { 2 } else { 1 });
+    Some((spec[..at].trim(), sign, value.trim()))
+}
+
+/// Keep the rows whose `column` is one of `all` (`equal`) or is anything else. A
 /// number is compared as a number, text without regard to case, and an empty
-/// `wanted` is a missing value. A condition that keeps no row is an error that
+/// one is a missing value. A condition that keeps no row is an error that
 /// names the values the column holds.
 ///
 /// Gives what the rows kept are, `Day and Night`, or `None` where all are kept.
-pub fn keep_where(table: &mut Table, column: usize, wanted: &str, equal: bool) -> Result<Option<String>> {
+pub fn keep_any(table: &mut Table, column: usize, all: &[&str], equal: bool) -> Result<Option<String>> {
     let total = table.row_count;
     let cells = &table.columns[column];
-    let number = crate::num::parse_number(wanted);
-    let is = |row: usize| match &cells.values[row] {
+    let numbers: Vec<_> = all.iter().map(|w| crate::num::parse_number(w)).collect();
+    // A time is matched as the file writes it, and by the year, month or day.
+    let moments: Vec<Vec<bool>> = match cells.kind {
+        super::Kind::Time => all.iter().map(|w| super::between::moments(table, column, w)).collect::<Result<_>>()?,
+        _ => Vec::new(),
+    };
+    let cells = &table.columns[column];
+    let is_one = |row: usize, wanted: &str, number: Option<(f64, Option<crate::num::Unit>)>| match &cells.values[row] {
         Value::Null => wanted.is_empty(),
         Value::Num(v) => number.is_some_and(|(n, unit)| n == *v && (unit.is_none() || unit == cells.unit)),
         Value::Time { ms, .. } => match crate::time::parse_time(wanted, false) {
@@ -36,7 +54,11 @@ pub fn keep_where(table: &mut Table, column: usize, wanted: &str, equal: bool) -
         },
         _ => cells.label(row).is_some_and(|l| l.trim().eq_ignore_ascii_case(wanted)),
     };
+    let is = |row: usize| {
+        all.iter().zip(&numbers).any(|(w, n)| is_one(row, w, *n)) || moments.iter().any(|m| m.get(row) == Some(&true))
+    };
     let kept: Vec<usize> = (0..total).filter(|&row| is(row) == equal).collect();
+    let wanted = &all.join(" or ")[..];
     let name = cells.name.clone();
     let how = if equal { "is" } else { "is not" };
     let shown = if wanted.is_empty() { "missing" } else { wanted };
@@ -44,7 +66,7 @@ pub fn keep_where(table: &mut Table, column: usize, wanted: &str, equal: bool) -
         let mut held: Vec<String> = Vec::new();
         for row in 0..total {
             let label = cells
-                .label(row)
+                .as_filed(row)
                 .map(|l| crate::width::truncate(&l, 30))
                 .unwrap_or_else(|| "(missing)".to_string());
             if !held.contains(&label) {
@@ -54,23 +76,45 @@ pub fn keep_where(table: &mut Table, column: usize, wanted: &str, equal: bool) -
                 break;
             }
         }
-        let more = if held.len() > NAMED { ", ..." } else { "" };
-        held.truncate(NAMED);
-        return Err(Error::new(format!("no row where {name} {how} {shown}"))
-            .hint(format!("{name} holds: {}{more}", held.join(", "))));
+        let mut e = Error::new(format!("no row where {name} {how} {shown}"));
+        e = match super::between::ends(table, column).filter(|_| held.len() > NAMED) {
+            // Of many numbers or times the ends say more than the first few.
+            Some((a, b)) => e.hint(format!("{name} runs from {a} to {b}")),
+            None => {
+                let more = if held.len() > NAMED { ", ..." } else { "" };
+                held.truncate(NAMED);
+                e.hint(format!("{name} holds: {}{more}", held.join(", ")))
+            }
+        };
+        return Err(e);
     }
     if kept.len() == total {
         return Ok(None);
     }
-    let left = left(cells, &kept, wanted, equal);
+    let left = match all.len() {
+        0..=LEFT => left(cells, &kept, wanted, equal),
+        n => format!("{n} values of {}", cells.name.replace('_', " ")),
+    };
+    keep_rows(table, &kept);
+    Ok(Some(left))
+}
+
+/// Keep these rows, in the order of the table: `kept` must rise.
+pub fn keep_rows(table: &mut Table, kept: &[usize]) {
+    let total = table.row_count;
+    let mut keep = vec![false; total];
+    for &row in kept {
+        keep[row] = true;
+    }
     for column in &mut table.columns {
-        column.values = kept.iter().map(|&row| column.values[row].clone()).collect();
+        let mut rows = keep.iter();
+        column.values.retain(|_| rows.next() == Some(&true));
     }
     if table.lines.len() == total {
-        table.lines = kept.iter().map(|&row| table.lines[row]).collect();
+        let mut rows = keep.iter();
+        table.lines.retain(|_| rows.next() == Some(&true));
     }
     table.row_count = kept.len();
-    Ok(Some(left))
 }
 
 /// The most values named one by one where rows are filtered.
@@ -90,7 +134,7 @@ fn left(cells: &super::Column, kept: &[usize], wanted: &str, equal: bool) -> Str
     };
     let mut held: Vec<String> = Vec::new();
     for &row in kept {
-        let label = cells.label(row).map(|l| l.trim().to_string());
+        let label = cells.as_filed(row).map(|l| l.trim().to_string());
         match label {
             Some(label) if held.iter().any(|h| h.eq_ignore_ascii_case(&label)) => {}
             Some(label) if held.len() < LEFT => held.push(label),

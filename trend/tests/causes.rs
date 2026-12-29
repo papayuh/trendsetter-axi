@@ -186,9 +186,8 @@ fn flags_of_another_kind_do_what_they_plainly_ask() {
     same(&["bar", "--linear"], &["bar"], one);
     same(&["bar", "--style", "block"], &["bar"], one);
     same(&["hist", "--style", "area"], &["hist"], one);
-    // --facet splits points and sparks as --by does.
+    // --facet splits sparks as --by does.
     let points = "a,b,g\n1,2,x\n2,3,y\n";
-    same(&["scatter", "--facet", "g"], &["scatter", "--by", "g"], points);
     same(&["spark", "-y", "a", "--facet", "g"], &["spark", "-y", "a", "--by", "g"], points);
     // --free with --by asks for panels.
     let series = "t,g,v\n2026-01-01,x,2\n2026-01-02,x,3\n2026-01-01,y,20\n2026-01-02,y,30\n";
@@ -196,8 +195,7 @@ fn flags_of_another_kind_do_what_they_plainly_ask() {
     assert!(free.contains("each panel on its own scale"), "{free}");
     // Splits that would draw a wrong chart are still refused.
     for args in [
-        &["bar", "-x", "region", "-y", "sales", "--by", "year"][..],
-        &["bar", "--log"],
+        &["bar", "--log"][..],
         &["scatter", "--mark", "max"],
     ] {
         assert_eq!(trend(args, sales).0, 2, "{args:?}");

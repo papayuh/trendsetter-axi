@@ -10,10 +10,11 @@ use crate::canvas::{Canvas, Role};
 use crate::data::{id_name, Table, Value};
 use crate::error::{Error, Result};
 use crate::frame::{Frame, Meta, Surface};
-use crate::num::{derived, format_ticks, format_value, full_grouped, group_thousands, Unit};
-use crate::scale::{y_linear, YScale};
+use crate::num::{derived, format_ticks, format_value, full_grouped, group_thousands, short, Unit};
+use crate::scale::{floor_step, y_linear, YScale};
 use crate::summary::{self, Fmt};
 use crate::theme::Tone;
+use crate::under::{self, Axes, Spot, Under};
 use crate::width::{str_width, truncate};
 use super::fold;
 
@@ -94,18 +95,6 @@ const STEPS: [(i64, i32); 4] = [(1, 0), (2, 0), (25, -1), (5, 0)];
 /// `units * 10^exp`, correctly rounded.
 pub(super) fn scaled(units: i64, exp: i32) -> f64 {
     format!("{units}e{exp}").parse().unwrap_or(0.0)
-}
-
-/// The largest `k` with `k * units * 10^exp <= x`.
-fn floor_step(x: f64, units: i64, exp: i32) -> i64 {
-    let mut k = (x / scaled(units, exp)).floor() as i64;
-    if scaled((k + 1) * units, exp) <= x {
-        k += 1;
-    }
-    while scaled(k * units, exp) > x {
-        k -= 1;
-    }
-    k
 }
 
 /// The largest `k` with `(k * units + offset) * 10^exp <= x`.
@@ -457,6 +446,8 @@ impl Span<'_> {
 /// for the data: few enough for a cell each from 48 columns up.
 const REFERENCE_CELLS: usize = 76;
 const MOST_BINS: usize = 40;
+/// From this many values on a bin is as narrow as a column of the plot.
+const FINE_FROM: usize = 2000;
 
 /// The bins of a chart with `cells` columns. Their width comes from the data
 /// alone, so that a wider chart shows the same bins with wider columns; only a
@@ -503,7 +494,11 @@ fn best_bins(span: &Span, cells: usize, asked: Option<usize>) -> Bins {
             return span.bins_from(step.units, step.exp, (0, 0), false);
         }
     }
-    let target = (cells / 4).clamp(8, 40);
+    // Thousands of values fill a bin in each column of the plot, and show the
+    // spikes that wide bins hide.
+    let fine = asked.is_none() && span.sorted.len() >= FINE_FROM;
+    let target = if fine { cells } else { (cells / 4).clamp(8, 40) };
+    let most = if fine { cells } else { MOST_BINS };
     let top = (high - low).log10().floor() as i32;
     let mut widths: Vec<(i64, i32)> = Vec::new();
     for e in top - 4..=top + 20 {
@@ -548,7 +543,7 @@ fn best_bins(span: &Span, cells: usize, asked: Option<usize>) -> Bins {
         }
         let bins = span.bins(units, exp);
         let per = (cells / bins.count).min(MAX_CELLS_PER_BIN);
-        if per == 0 || (asked.is_none() && bins.count > MOST_BINS) {
+        if per == 0 || (asked.is_none() && bins.count > most) {
             continue;
         }
         // Round edges read best; an edge below zero of values that never are
@@ -562,9 +557,9 @@ fn best_bins(span: &Span, cells: usize, asked: Option<usize>) -> Bins {
         let score = match asked {
             Some(n) => -(bins.count.abs_diff(n) as f64) - odd,
             None => {
-                let fill = (bins.count * per) as f64 / cells as f64;
+                let fill = if fine { 1.0 } else { (bins.count * per) as f64 / cells as f64 };
                 let off = (bins.count as f64 / target as f64).log2().abs();
-                fill - 0.3 * off - if per == 1 { 0.2 } else { 0.0 } - odd
+                fill - 0.3 * off - if per == 1 && !fine { 0.2 } else { 0.0 } - odd
             }
         };
         // Widths only grow: a tie goes to the wider bins, except that a
@@ -760,6 +755,8 @@ impl Humps {
 const HUMP: f64 = 0.05;
 /// The most a bin between the groups may hold, against the lower peak.
 const VALLEY: f64 = 0.08;
+/// and all of them together, against all values.
+const BETWEEN: f64 = 0.02;
 
 /// The widest run of nearly empty bins with a real group on both sides.
 pub(super) fn humps(bins: &Bins, counts: &[usize], sorted: &[f64]) -> Option<Humps> {
@@ -769,7 +766,8 @@ pub(super) fn humps(bins: &Bins, counts: &[usize], sorted: &[f64]) -> Option<Hum
         for to in from + 2..counts.len() {
             let peak = |c: &[usize]| c.iter().copied().max().unwrap_or(0);
             let lower = peak(&counts[..from]).min(peak(&counts[to..])) as f64;
-            let empty = counts[from..to].iter().all(|&c| c as f64 <= lower * VALLEY);
+            let held: usize = counts[from..to].iter().sum();
+            let empty = (held as f64) < n as f64 * BETWEEN && counts[from..to].iter().all(|&c| c as f64 <= lower * VALLEY);
             if empty && best.is_none_or(|(a, b)| to - from > b - a) {
                 best = Some((from, to));
             }
@@ -781,7 +779,7 @@ pub(super) fn humps(bins: &Bins, counts: &[usize], sorted: &[f64]) -> Option<Hum
     let high = n - sorted.partition_point(|&v| v < ends.1);
     let between = n - low - high;
     let real = |k: usize| k >= 20 && k as f64 >= n as f64 * HUMP;
-    (real(low) && real(high) && (between as f64) < n as f64 * 0.02).then(|| Humps {
+    (real(low) && real(high) && (between as f64) < n as f64 * BETWEEN).then(|| Humps {
         ends,
         counts: (low, between, high),
         texts: (edge_text(bins, from), edge_text(bins, to)),
@@ -863,8 +861,7 @@ pub(super) fn worked(sorted: &[f64], v: f64) -> String {
     if data_step(sorted).is_none() || v.abs() >= 1e15 || (v != 0.0 && v.abs() < 1e-4) {
         return format_value(v);
     }
-    let places = decimals(sorted) + 1;
-    full_grouped(format!("{v:.places$}").parse().unwrap_or(v))
+    short(v)
 }
 
 /// A worked-out sum of money as money is written: cents at most, and none from
@@ -878,139 +875,13 @@ pub(super) fn money(v: f64) -> String {
     }
 }
 
-/// Each of two groups told in words holds at least this many of 100 values.
-const GROUP: usize = 15;
-/// And the dip between them holds under this many of 100 of the lower peak.
-const DIP: usize = 60;
-/// The most the smoothed density in the valley may be, against the lower peak.
-const SMOOTH_DIP: f64 = 0.75;
-/// Fewer values than this show no groups.
-const GROUPED: usize = 40;
-/// A peak holds at least this many, and a quarter of the other: a few values
-/// far out in a long tail are no second group.
-const PEAK: usize = 8;
-/// Values this lopsided are a long tail, whose far bins rise and fall by chance.
-const SKEWED: f64 = 1.2;
-
-/// Whether the values may as well be spread evenly from the lowest to the
-/// highest: the Kolmogorov distance from that, at the 1% level. Flat values
-/// wander from bin to bin, and their dips mean nothing.
-fn flat(sorted: &[f64]) -> bool {
-    let n = sorted.len() as f64;
-    let (Some(&low), Some(&high)) = (sorted.first(), sorted.last()) else {
-        return true;
-    };
-    let far = sorted.iter().enumerate().fold(0.0, |far: f64, (i, &v)| {
-        let even = (v - low) / (high - low);
-        far.max((even - i as f64 / n).abs()).max((even - (i + 1) as f64 / n).abs())
-    });
-    far * n.sqrt() < 1.63
-}
-
-/// The third moment against the cube of the standard deviation.
-fn skew(values: &[f64]) -> f64 {
-    let n = values.len() as f64;
-    let mean: f64 = values.iter().map(|v| v / n).sum();
-    let moment = |k: i32| values.iter().map(|v| (v - mean).powi(k) / n).sum::<f64>();
-    let skew = moment(3) / moment(2).powf(1.5);
-    if skew.is_finite() { skew } else { 0.0 }
-}
-
-/// The bins of two peaks and of the lowest dip between them: each side of the
-/// dip has its share of the values, and the dip stands out of the noise where
-/// `sure` asks for that.
-fn two_peaks(counts: &[usize], sure: bool) -> Option<(usize, usize, usize)> {
-    let n: usize = counts.iter().sum();
-    let mut best: Option<(f64, (usize, usize, usize))> = None;
-    for dip in 1..counts.len().saturating_sub(1) {
-        let (left, right) = (&counts[..dip], &counts[dip + 1..]);
-        let most = |side: &[usize]| side.iter().copied().max().unwrap_or(0);
-        let (a, b) = (most(left), most(right));
-        let lower = a.min(b);
-        let enough = |side: &[usize]| side.iter().sum::<usize>() * 100 >= n * GROUP;
-        let small = lower < PEAK || lower * 4 < a.max(b);
-        if small || counts[dip] * 100 >= lower * DIP || !enough(left) || !enough(right) {
-            continue;
-        }
-        // Counts wander by their square root.
-        if sure && ((lower - counts[dip]) as f64) < 2.0 * (lower as f64).sqrt() {
-            continue;
-        }
-        let ratio = counts[dip] as f64 / lower as f64;
-        if best.is_none_or(|b| ratio < b.0) {
-            let low = left.iter().position(|&c| c == a)?;
-            let high = dip + 1 + right.iter().position(|&c| c == b)?;
-            best = Some((ratio, (low, dip, high)));
-        }
-    }
-    best.map(|b| b.1)
-}
-
-/// `two groups: one around 24 (about 40% of the values), one around 36; few
-/// lie near 30`, where the bins of the chart and bins half as wide both show
-/// two peaks.
-fn told_groups(sorted: &[f64], span: &Span, show: &dyn Fn(f64) -> String) -> Option<String> {
-    let n = sorted.len();
-    let odd = shape::heaped(sorted) || skew(sorted).abs() > SKEWED || flat(sorted);
-    if n < GROUPED || odd {
-        return None;
-    }
-    let counted = |bins: &Bins| {
-        let mut counts = vec![0usize; bins.count];
-        for &v in sorted.iter().filter(|&&v| v >= bins.edge(0) && bins.reaches(v)) {
-            counts[bins.of(v)] += 1;
-        }
-        counts
-    };
-    // A dip of the bins alone may be chance: flat values wander from bin to
-    // bin. The smoothed density must dip too.
-    shape::valley(sorted, grid(sorted), GROUP as f64 / 100.0, SMOOTH_DIP)?;
-    let bins = choose_bins(span, REFERENCE_CELLS, None);
-    let (low, dip, high) = two_peaks(&counted(&bins), true)?;
-    // Half as wide, or twice where the data has no places so fine.
-    let half = scaled(bins.units * 5, bins.exp - 1);
-    let fine = grid(sorted).is_none_or(|step| {
-        let steps = half / step;
-        (steps - steps.round()).abs() < 1e-6 && steps >= 1.0 - 1e-6
-    });
-    let other = match fine {
-        true => span.bins(bins.units * 5, bins.exp - 1),
-        false => span.bins(bins.units * 2, bins.exp),
-    };
-    let (_, near, _) = two_peaks(&counted(&other), false)?;
-    let centre = |b: &Bins, i: usize| (b.edge(i) + b.edge(i + 1)) / 2.0;
-    let valley = centre(&other, near);
-    if !(valley > centre(&bins, low) && valley < centre(&bins, high)) {
-        return None;
-    }
-    let z = centre(&bins, dip);
-    let below = sorted.partition_point(|&v| v < z);
-    if below == 0 || below == n {
-        return None;
-    }
-    let (a, b) = (percentile(&sorted[..below], 0.5), percentile(&sorted[below..], 0.5));
-    // Decimals enough to tell the two apart.
-    let apart = (b - a) / 20.0;
-    let places = if apart > 0.0 { (-apart.log10().floor()).max(0.0) as usize } else { 0 };
-    let places = places.min(decimals(sorted) + 1);
-    let round = |v: f64| format!("{v:.places$}").parse().unwrap_or(v);
-    let share = (below * 100 + n / 2) / n;
-    Some(format!(
-        "two groups: one around {} (about {share}% of the values), one around {}; few lie near {}",
-        show(round(a)),
-        show(round(b)),
-        show(round(z))
-    ))
-}
-
 /// A quartile: the decimals of the data, or money.
 fn quartile(sorted: &[f64], unit: Option<Unit>, v: f64) -> String {
     let text = match unit {
         Some(Unit::Prefix(_)) => money(v),
         _ if data_step(sorted).is_none() || v.abs() >= 1e15 || (v != 0.0 && v.abs() < 1e-4) => format_value(v),
         _ => {
-            let places = decimals(sorted);
-            full_grouped(format!("{v:.places$}").parse().unwrap_or(v))
+            short(v)
         }
     };
     unit.map_or(text.clone(), |u| u.apply(&text))
@@ -1164,6 +1035,28 @@ pub(super) fn wrap_parts(parts: &[String], width: usize) -> Vec<String> {
     lines
 }
 
+/// The bins under the columns: several cells to each.
+#[derive(Debug)]
+pub(super) struct Columns {
+    pub(super) column: usize,
+    pub(super) edges: Vec<f64>,
+    /// A value on an edge is in the bin below it.
+    pub(super) right: bool,
+    pub(super) cells: usize,
+}
+
+impl Under for Columns {
+    fn at(&self, x: usize, _: usize) -> Option<Spot> {
+        let bin = x / self.cells.max(1);
+        let (from, to) = (*self.edges.get(bin)?, *self.edges.get(bin + 1)?);
+        // The next number after an edge that belongs to the bin below.
+        let from = if self.right && bin > 0 { from.next_up() } else { from };
+        let closed = self.right || bin + 2 == self.edges.len();
+        let span = under::Span::Between { column: self.column, from, to, closed };
+        Some(Spot { spans: vec![span], said: String::new() })
+    }
+}
+
 pub fn render(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMeta)> {
     let inner = opts.content();
     let (mut frame, mut meta) = draw(table, spec, &inner)?;
@@ -1260,23 +1153,10 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
                 .map(|room| (cuts, rows, room))
         }))
     };
-    let mut two = if opts.log || too_large > 0 {
-        None
-    } else {
-        shape::clusters(&values, grid(&values))
-    };
-    let mut rows_form = form(two.is_some())?;
-    // Two groups only where the bins as drawn show them.
-    let shown = two.is_some_and(|t| match &rows_form {
-        Some((cuts, rows, _)) => {
-            shape::shows_two(&rows.counts, 2, Some((cuts.of(t.low.1), cuts.of(t.high.1))))
-        }
-        None => columns_show_two(&span, &values, asked, width, Some((t.low.1, t.high.1))),
-    });
-    if two.is_some() && !shown {
-        two = None;
-        rows_form = form(false)?;
-    }
+    // Two clusters keep equal bins, whose shape shows them. No sentence claims
+    // groups: a dip between two peaks may be round numbers.
+    let clustered = !opts.log && too_large == 0 && shape::clusters(&values, grid(&values));
+    let rows_form = form(clustered)?;
     // A share of a total only where the values add up.
     let top_share = rows_form.as_ref().and_then(|_| {
         let name = &column.name;
@@ -1292,20 +1172,7 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
         }
         let mut said = if let Some(limit) = opts.limit {
             let at = |v: f64| worded(value(v));
-            // The median stands in the subtitle, but not over two groups.
-            let median = if two.is_none() { "" } else { &median_said };
-            shape::limit_sentence(&values, limit, opts.better == Some(Better::Higher), &at, median)
-        } else if let Some(two) = two {
-            match long {
-                true => format!(
-                    "two groups: {} values around {} and {} around {}",
-                    group_thousands(&two.low.0.to_string()),
-                    minutes(two.low.1),
-                    group_thousands(&two.high.0.to_string()),
-                    minutes(two.high.1)
-                ),
-                false => two.sentence(decimals(&values), unit, word),
-            }
+            shape::limit_sentence(&values, limit, opts.better == Some(Better::Higher), &at, "")
         } else if n < 4 || min == max {
             let number = |x: f64| x.to_string();
             let fmt = Fmt { value: &value, x: &number, year: false };
@@ -1326,21 +1193,6 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
             if let Some(h) = apart {
                 let word = word.filter(|_| !long).map_or(String::new(), |w| format!(" {w}"));
                 h.sentence(&value, &word)
-            } else if let Some(said) = rows_form
-                .is_none()
-                .then(|| {
-                    let said = |v: f64| {
-                        if long {
-                            return minutes(v);
-                        }
-                        let text = format_value(v);
-                        worded(unit.map_or(text.clone(), |u| u.apply(&text)))
-                    };
-                    told_groups(&values, &span, &said)
-                })
-                .flatten()
-            {
-                said
             } else {
                 let quartiles = |v: f64| match (long, clock) {
                     (true, _) => minutes(v),
@@ -1355,11 +1207,7 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
                     None => worded(range),
                 };
                 if rows_form.is_some() {
-                    let median = match two {
-                        Some(_) => format!("the median is {}, ", worked_out(median)),
-                        None => String::new(),
-                    };
-                    format!("{range}; {median}the largest {}", value(max))
+                    format!("{range}; the largest {}", value(max))
                 } else {
                     let tight = min != max && value(min) == value(max);
                     let end = |v: f64| {
@@ -1374,7 +1222,7 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
                             unit.map_or(s.clone(), |u| u.apply(&s))
                         }
                     };
-                    format!("{range}; lowest {}, highest {}", end(min), end(max))
+                    format!("{range}; the lowest is {}, the highest {}", end(min), end(max))
                 }
             }
         };
@@ -1389,10 +1237,7 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
         group_thousands(&n.to_string()),
         if n == 1 { "value" } else { "values" }
     )];
-    // The median of two clusters describes neither.
-    if two.is_none() {
-        parts.push(format!("median {median_said}"));
-    }
+    parts.push(format!("median {median_said}"));
     let values_of = |k: usize| if k == 1 { "value" } else { "values" };
     let mut skipped = Vec::new();
     if missing > 0 {
@@ -1436,12 +1281,7 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
                     })
                     .collect()
             }
-            None => match two {
-                Some(two) => (0..tall)
-                    .map(|i| i == cuts.of(two.low.1) || i == cuts.of(two.high.1))
-                    .collect(),
-                None => (0..tall).map(|i| i == cuts.of(median)).collect(),
-            },
+            None => (0..tall).map(|i| i == cuts.of(median)).collect(),
         };
         let full = rows.counts.iter().copied().max().unwrap_or(1);
         rows.draw(&mut canvas, top, (x, room), full, &lit, opts.surface);
@@ -1462,6 +1302,8 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
         } else {
             Vec::new()
         };
+        let across = under::Axis::Edges { column: spec.column, edges: cuts.edges() };
+        canvas.lies_under((0, top, width, tall), Axes { across: None, up: Some(across), said: Vec::new() });
         let meta = HistMeta {
             edges: cuts.edges(),
             counts: rows.counts,
@@ -1512,7 +1354,7 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
         let mut parts = parts.clone();
         let mut bin = show(scaled(bins.units, bins.exp));
         // Said after the median, a long unit is not said again.
-        let again = two.is_none() && unit_word.as_ref().is_some_and(|u| u.contains(' '));
+        let again = unit_word.as_ref().is_some_and(|u| u.contains(' '));
         if let Some(word) = unit_word.as_ref().filter(|u| !u.is_empty() && !again) {
             bin = format!("{bin} {word}");
         }
@@ -1788,6 +1630,12 @@ fn draw(table: &Table, spec: &HistSpec, opts: &Options) -> Result<(Frame, HistMe
     } else {
         Vec::new()
     };
+    canvas.lies_under((x, top, w, scale.rows()), Columns {
+        column: spec.column,
+        edges: (0..=bins.count).map(|i| bins.edge(i)).collect(),
+        right: bins.right,
+        cells: cells_per_bin,
+    });
     let meta = HistMeta {
         edges: (0..=bins.count).map(|i| bins.edge(i)).collect(),
         counts,

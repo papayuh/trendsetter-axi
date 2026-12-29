@@ -1,6 +1,9 @@
 //! The grid of styled cells a chart is drawn on, and the sub-cell pixel layer.
 
+use std::sync::Arc;
+
 use crate::theme::Tone;
+use crate::under::{Area, Under};
 use crate::width::{char_width, is_combining};
 
 /// What a cell is, which decides how it is coloured.
@@ -49,6 +52,9 @@ pub struct Cell {
     /// Underlined in its own colour. Apple Terminal leaves a line of background
     /// under a block glyph; the underline fills it.
     pub under: bool,
+    /// What plain text shows instead of `ch`: a glyph that only reads right
+    /// over its paint, as the hanging lower half of a violin.
+    pub plain: Option<char>,
 }
 
 impl Default for Cell {
@@ -61,6 +67,7 @@ impl Default for Cell {
             continuation: false,
             dash: false,
             under: false,
+            plain: None,
         }
     }
 }
@@ -73,6 +80,8 @@ pub struct Canvas {
     pub width: usize,
     pub height: usize,
     cells: Vec<Cell>,
+    /// What the cells stand for, where a kind says so ([`crate::under`]).
+    pub areas: Vec<Area>,
 }
 
 impl Canvas {
@@ -81,6 +90,7 @@ impl Canvas {
             width,
             height,
             cells: vec![Cell::default(); width * height],
+            areas: Vec::new(),
         }
     }
 
@@ -97,6 +107,14 @@ impl Canvas {
         let at = y * self.width;
         self.cells.splice(at..at, vec![Cell::default(); self.width]);
         self.height += 1;
+        for area in self.areas.iter_mut().filter(|a| a.y >= y) {
+            area.y += 1;
+        }
+    }
+
+    /// Say what the `w` by `h` cells from `(x, y)` stand for.
+    pub fn lies_under(&mut self, (x, y, w, h): (usize, usize, usize, usize), under: impl Under + 'static) {
+        self.areas.push(Area { x, y, w, h, under: Arc::new(under) });
     }
 
     /// The first `rows` rows of `from`, put down from row `at`.
@@ -107,6 +125,8 @@ impl Canvas {
                 self.cells[(at + y) * self.width + x] = from.cells[y * from.width + x].clone();
             }
         }
+        let held = from.areas.iter().filter(|a| a.y < rows).cloned();
+        self.areas.extend(held.map(|a| Area { y: a.y + at, ..a }));
     }
 
     /// Blank a cell, and the other half of a wide character that used it.
@@ -145,10 +165,24 @@ impl Canvas {
         self.cells[y * self.width + x] = cell;
     }
 
+    /// Give a cell another role and leave what it shows.
+    pub fn repaint(&mut self, x: usize, y: usize, role: Role) {
+        if x < self.width && y < self.height {
+            self.cells[y * self.width + x].role = role;
+        }
+    }
+
     /// Underline a cell in its own colour, until something else is put there.
     pub fn underline(&mut self, x: usize, y: usize) {
         if x < self.width && y < self.height {
             self.cells[y * self.width + x].under = true;
+        }
+    }
+
+    /// What plain text shows in this cell, until something else is put there.
+    pub fn in_plain(&mut self, x: usize, y: usize, ch: char) {
+        if x < self.width && y < self.height {
+            self.cells[y * self.width + x].plain = Some(ch);
         }
     }
 
@@ -188,6 +222,7 @@ impl Canvas {
             let at = (y + 1) * card.width + 1;
             card.cells[at..at + self.width].clone_from_slice(self.row(y));
         }
+        card.areas = self.areas.iter().map(|a| Area { x: a.x + 1, y: a.y + 1, ..a.clone() }).collect();
         card
     }
 

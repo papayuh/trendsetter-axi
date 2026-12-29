@@ -31,7 +31,7 @@ fn other_arrays_as_before() {
 }
 #[test]
 fn a_lone_column_is_drawn_by_row() {
-    let (code, out, err) = trend(&["line", "--stats"], "[3, 1, 4, 1, 5]");
+    let (code, out, err) = trend(&["line", "--auto", "--stats"], "[3, 1, 4, 1, 5]");
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("value by row") && out.contains("n=5 first=3") && out.contains("last=5"), "{out}");
 }

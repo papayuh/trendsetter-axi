@@ -173,7 +173,7 @@ fn told(draw: impl Fn(&mut Rng) -> f64) -> usize {
             let mut rng = Rng::new(1000 + seed);
             let n = rng.between(80, 2000);
             let values: Vec<f64> = (0..n).map(|_| draw(&mut rng)).collect();
-            flat(&ok(&["hist", "-y", "v"], &column("v", &values))).contains("values around")
+            flat(&ok(&["hist", "-y", "v"], &column("v", &values))).contains("two groups")
         })
         .count()
 }
@@ -190,10 +190,10 @@ fn two_clusters_are_told_and_one_hump_is_not() {
             let n = rng.between(80, 2000);
             let part = 0.3 + 0.4 * rng.unit();
             let values: Vec<f64> = (0..n)
-                .map(|_| normal(&mut rng) + if rng.chance(part) { 25.0 } else { 20.0 })
+                .map(|_| normal(&mut rng) + if rng.chance(part) { 30.0 } else { 20.0 })
                 .collect();
             let out = flat(&ok(&["hist", "-y", "v"], &column("v", &values)));
-            out.contains("values around") && !out.contains("median ")
+            out.contains("two groups: ")
         })
         .count();
     assert!(mixed >= 95, "{mixed}");
@@ -233,7 +233,7 @@ fn groups_are_compared_by_their_medians_on_the_same_bins() {
         csv.push_str(&format!("{},hit\n{},miss\n", 20 + i % 30, 400 + i * 7));
     }
     let out = ok(&["hist", "-y", "ms", "--by", "cache"], &csv);
-    assert!(flat(&out).contains("median 34.5 for hit, 606.5 for miss"), "{out}");
+    assert!(flat(&out).contains("the median is 34.5 for hit and 606.5 for miss"), "{out}");
     assert!(out.contains("bins double in width"), "{out}");
     assert_eq!(row_counts(&out).iter().sum::<usize>(), 120, "{out}");
     let labels: Vec<&str> = out
@@ -264,13 +264,15 @@ fn countries() -> String {
 #[test]
 fn a_crowded_axis_is_logarithmic_and_says_so() {
     let csv = countries();
-    let args = ["scatter", "-x", "income_usd", "-y", "life_years"];
+    // Values two hundred times apart, spread well enough on a plain axis, are
+    // drawn on one; a log scale is asked for.
+    let plain = ["scatter", "-x", "income_usd", "-y", "life_years"];
+    assert!(!ok(&plain, &csv).contains("log scale"));
+    let args = ["scatter", "-x", "income_usd", "-y", "life_years", "--logx"];
     let out = ok(&args, &csv);
     assert!(out.contains("60 points"), "{out}");
     assert!(flat(&out).contains("income usd on a log scale"), "{out}");
     assert!(out.contains("▏1k") && out.contains("▏10k"), "{out}");
-    let linear = ok(&[&args[..], &["--linear"]].concat(), &csv);
-    assert!(!linear.contains("log scale"), "{linear}");
     let both = ok(&[&args[..], &["--logy"]].concat(), &csv);
     assert!(flat(&both).contains("both on log scales"), "{both}");
 }
@@ -337,7 +339,7 @@ fn log_on_a_scatter_takes_the_axes_that_want_it() {
 fn a_heat_map_of_counts_names_the_busiest_and_quietest() {
     let csv = "day,hour,commits\nTue,14,312\nTue,4,40\nSun,14,9\nSun,4,3\n";
     let out = ok(&["heat", "-x", "hour", "-y", "day", "-z", "commits"], csv);
-    assert!(flat(&out).contains("busiest Tue 14:00 with 312"), "{out}");
+    assert!(flat(&out).contains("Tue 14:00 is busiest with 312"), "{out}");
 }
 
 /// Orders delivered 30, 40 and 50 minutes after they were placed, in turn, and
@@ -393,7 +395,7 @@ fn grades() -> String {
 #[test]
 fn a_few_groups_of_a_scatter_get_a_panel_and_a_slope_each() {
     let csv = grades();
-    let args = ["scatter", "-x", "absences", "-y", "final_score", "--by", "section"];
+    let args = ["scatter", "-x", "absences", "-y", "final_score", "--facet", "section"];
     for width in ["40", "76", "200"] {
         let out = ok(&[&args[..], &["-w", width, "--stats"]].concat(), &csv);
         let said = flat(&out);
@@ -401,9 +403,9 @@ fn a_few_groups_of_a_scatter_get_a_panel_and_a_slope_each() {
         assert!(said.contains("A: n=30 slope=-2"), "{out}");
         assert!(said.contains("same scales in every panel"), "{out}");
     }
-    let out = ok(&[&args[..], &["--overlay", "-w", "76"]].concat(), &csv);
+    let out = ok(&["scatter", "-x", "absences", "-y", "final_score", "--by", "section", "-w", "76"], &csv);
     assert!(!out.contains("straight-line"), "{out}");
-    assert!(flat(&out).contains("groups differ by colour only"), "{out}");
+    assert!(out.contains("o A  x B") || out.contains("o B  x A"), "{out}");
 }
 
 #[test]
@@ -439,12 +441,12 @@ fn a_value_folded_by_hour_is_a_mean_and_says_so() {
         let out = ok(&[args, &["-w", "76"]].concat(), &csv);
         let said = flat(&out);
         assert!(said.contains("average Usage (kWh) in that hour of the week, over 8 weeks"), "{out}");
-        assert!(said.contains("highest Tue 19:00, 2.13 on average"), "{out}");
+        assert!(said.contains("Tue 19:00 is highest at 2.13 on average"), "{out}");
     }
     let out = ok(&["heat", "--sum", "-w", "76"], &csv);
     let said = flat(&out);
     assert!(said.contains("total Usage (kWh) in that hour of the week, over 8 weeks"), "{out}");
-    assert!(said.contains("highest Tue 19:00, 17") && said.contains("in total"), "{out}");
+    assert!(said.contains("Tue 19:00 is highest at 17") && said.contains("in total"), "{out}");
 }
 
 #[test]
@@ -453,7 +455,7 @@ fn a_time_with_no_y_is_folded_and_an_id_is_no_axis() {
     let out = ok(&["heat", "-x", "Interval Start", "-z", "Usage (kWh)", "--unit", "kWh", "-w", "76"], &csv);
     let said = flat(&out);
     assert!(out.contains("Usage (kWh) by weekday and hour"), "{out}");
-    assert!(said.contains("highest Tue 19:00, 2.13 kWh on average"), "{out}");
+    assert!(said.contains("Tue 19:00 is highest at 2.13 kWh on average"), "{out}");
     assert!(!said.contains("817"), "{out}");
     // A value column that is all dates is folded too, and no id is crossed.
     let mut days = String::from("Meter ID,day,use\n");
@@ -467,11 +469,11 @@ fn a_time_with_no_y_is_folded_and_an_id_is_no_axis() {
 #[test]
 fn any_heat_map_of_several_rows_a_cell_says_mean_or_total() {
     let csv = "shop,day,revenue,temperature\nA,Mon,10,20\nA,Mon,30,30\nB,Tue,5,10\n";
-    let out = ok(&["heat", "-x", "day", "-y", "shop", "-z", "revenue"], csv);
+    let out = ok(&["heat", "-x", "day", "-y", "shop", "-z", "revenue", "--sum"], csv);
     assert!(flat(&out).contains("total revenue of the rows in each cell"), "{out}");
     let out = ok(&["heat", "-x", "day", "-y", "shop", "-z", "temperature"], csv);
     assert!(flat(&out).contains("average temperature of the rows in each cell"), "{out}");
-    let out = ok(&["heat", "-x", "day", "-y", "shop", "-z", "revenue", "--mean"], csv);
+    let out = ok(&["heat", "-x", "day", "-y", "shop", "-z", "revenue"], csv);
     assert!(flat(&out).contains("average revenue of the rows in each cell"), "{out}");
 }
 
@@ -561,11 +563,12 @@ fn the_ends_of_a_scatter_are_said_plainly_with_one_unit() {
     }
     let out = ok(&["scatter", "-w", "76", "--unit", "fish species"], &csv);
     let said = flat(&out);
-    assert!(said.contains("where area is up to 10"), "{out}");
-    assert!(said.contains("19.5 from 41 up"), "{out}");
+    assert!(said.contains("where area is 10 or less"), "{out}");
+    assert!(said.contains("19.5 where it is 41 or more"), "{out}");
     assert!(!said.contains("fish species where"), "{out}");
     let out = ok(&["scatter", "-w", "76", "--unit", "kinds"], &csv);
     assert_eq!(flat(&out).matches(" kinds where").count(), 1, "{out}");
+    assert!(flat(&out).contains("area is 10 or less, 19.5 at 41 or more"), "{out}");
 }
 
 /// The colour of every cell of the runs format, with its character: of its ink,
@@ -714,7 +717,7 @@ fn every_name_in_a_scatter_sentence_is_beside_its_dot_or_numbered() {
 
 #[test]
 fn group_sizes_are_rows_where_the_unit_is_points() {
-    let args = ["scatter", "-x", "absences", "-y", "final_score", "--by", "section", "-w", "76"];
+    let args = ["scatter", "-x", "absences", "-y", "final_score", "--facet", "section", "-w", "76"];
     let csv = grades();
     let out = ok(&[&args[..], &["--unit", "points"]].concat(), &csv);
     assert!(flat(&out).contains("falls about 2 points per absence in section A"), "{out}");
@@ -820,7 +823,7 @@ fn a_slope_is_told_over_a_step_people_use() {
             csv.push_str(&format!("b,{km},{}\n", per(11)));
             csv.push_str(&format!("c,{km},{}\n", 20_000 * scale + i % 3));
         }
-        let args = ["scatter", "-x", "odometer_km", "-y", "price_gbp", "--by", "kind", "--unit", "£"];
+        let args = ["scatter", "-x", "odometer_km", "-y", "price_gbp", "--facet", "kind", "--unit", "£"];
         let said = flat(&ok(&[&args[..], &["-w", "100"]].concat(), &csv));
         let lost = |p: usize| {
             let v = p * 100 * tens;
@@ -855,12 +858,16 @@ fn hist_said(values: &[f64]) -> String {
 fn two_humps_are_told_and_one_hump_or_a_long_tail_never() {
     for seed in 1..40 {
         let mut rng = Rng::new(seed);
-        let apart = [5.0, 6.0, 7.0][seed as usize % 3];
+        let apart = [10.0, 11.0, 12.0][seed as usize % 3];
         let first = [120, 200, 300][seed as usize / 3 % 3];
         let mut values = normals(&mut rng, first, 50.0, 6.0);
         values.extend(normals(&mut rng, 400 - first, 50.0 + apart * 6.0, 6.0));
         let said = hist_said(&values);
         assert!(said.contains("two groups"), "{seed} {apart} {first}: {said}");
+        // Humps that run into each other are for the eye: nothing is claimed.
+        let mut touching = normals(&mut rng, first, 50.0, 6.0);
+        touching.extend(normals(&mut rng, 400 - first, 68.0, 6.0));
+        assert!(!hist_said(&touching).contains("two groups"), "{seed} {first}");
         for n in [60, 250, 1500] {
             let one = hist_said(&normals(&mut rng, n, 50.0, 8.0));
             assert!(!one.contains("two groups"), "{seed} {n}: {one}");
@@ -946,7 +953,7 @@ fn long_times_in_seconds_are_read_in_minutes() {
     for width in ["50", "76", "140"] {
         let out = ok(&["hist", "--unit", "s", "-w", width], &csv);
         let said = flat(&out);
-        assert!(said.contains("around 6 min") && said.contains("two groups"), "{out}");
+        assert!(said.contains("two groups") && said.contains(" min ") && said.contains("up"), "{out}");
         let axis = out.lines().find(|l| l.contains('▏')).unwrap();
         assert!(axis.contains("min") && !axis.contains("400"), "{out}");
     }

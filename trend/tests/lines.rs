@@ -1,7 +1,9 @@
 //! The line of dots that lines which swing become in colour, read back.
 
+mod blocks;
 mod readback;
 
+use blocks::plain_cli;
 use readback::{grid, noisy, parse_label, range, table, y_labels, Rng};
 use trend::canvas::Role;
 use trend::chart::line::{render, LineSpec};
@@ -446,4 +448,53 @@ fn lines_that_run_on_the_same_dots_take_turns() {
         .filter_map(|row| frame.canvas.get(plot.x + last, plot.y - 1 + row).series)
         .collect();
     assert!(alone.contains(&0) && alone.contains(&1), "{}", frame.to_plain());
+}
+
+/// A grouped line chart of `groups` waves, through the command line.
+fn grouped_lines(groups: usize, flags: &[&str]) -> String {
+    let mut csv = String::from("x,g,v\n");
+    for x in 0..30 {
+        for g in 0..groups {
+            let v = 50 + 4 * g as i64 + (((x + 2 * g) as f64 / 4.0).sin() * 20.0) as i64;
+            csv.push_str(&format!("{x},group{g},{v}\n"));
+        }
+    }
+    let mut args = vec!["line", "-x", "x", "-y", "v", "--by", "g", "--overlay"];
+    args.extend_from_slice(flags);
+    plain_cli(&args, &csv)
+}
+
+#[test]
+fn grouped_lines_carry_a_mark_each_where_strokes_look_alike() {
+    for (groups, flags) in [(3, &["--fine"][..]), (3, &["--ascii"]), (3, &["--fine", "--ascii"]), (7, &[])] {
+        for width in ["48", "80"] {
+            let out = grouped_lines(groups, &[flags, &["-w", width]].concat());
+            for (g, mark) in "ox#@%&=".chars().take(groups).enumerate() {
+                // At the end label, and on the line.
+                assert!(out.contains(&format!("{mark} group{g}")), "{out}");
+                let ascii_alone = if mark == 'x' { 2 } else { 1 };
+                assert!(out.matches(mark).count() > ascii_alone, "{mark}: {out}");
+            }
+        }
+    }
+}
+
+#[test]
+fn grouped_lines_keep_their_strokes_where_those_differ() {
+    let out = grouped_lines(3, &["-w", "80"]);
+    for sample in ["─ group0", "━ group1", "═ group2"] {
+        assert!(out.contains(sample), "{out}");
+    }
+    assert!(!out.contains('#') && !out.contains('@'), "{out}");
+}
+
+#[test]
+fn thirteen_lines_have_thirteen_marks() {
+    for flags in [&["--ascii"][..], &["--fine"], &[]] {
+        let out = grouped_lines(13, &[&["--top", "13", "-w", "80"], flags].concat());
+        let marks: std::collections::HashSet<char> = (0..13)
+            .map(|g| out.split(&format!(" group{g} ")).next().unwrap().chars().last().unwrap())
+            .collect();
+        assert_eq!(marks.len(), 13, "{out}");
+    }
 }
