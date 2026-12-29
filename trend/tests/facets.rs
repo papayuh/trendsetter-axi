@@ -440,22 +440,18 @@ fn command_line() {
     let (code, out, err) = cli(&["--facet", "who", "-y", "a", "--free"], data);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("each panel on its own scale"), "{out}");
+    // Asked for by name, both columns are lines of every panel.
+    let (code, out, err) = cli(&["--facet", "who", "-y", "a,b"], data);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("a, b by who\n") && out.contains("\nann\n") && out.contains("\nbob\n"), "{out}");
     for (args, want) in [
         (
             &["--facet", "who"][..],
             "trend: --facet needs exactly one y column, got 2: a, b\n  pass one: -y a\n",
         ),
         (
-            &["--facet", "who", "-y", "a,b"][..],
-            "trend: --facet needs exactly one y column, got 2: a, b\n  pass one: -y a\n",
-        ),
-        (
-            &["--facet", "who", "--by", "who", "-y", "a"][..],
+            &["hist", "-y", "a", "--facet", "who", "--by", "who"][..],
             "trend: --facet and --by cannot be used together\n  keep one: --facet for panels, --by for lines on one plot\n",
-        ),
-        (
-            &["bar", "-x", "who", "-y", "a", "--facet", "b"][..],
-            "trend: --facet does not split a bar chart\n  drop --facet, or use trend line\n",
         ),
         (
             &["spark", "--free", "-y", "a"][..],

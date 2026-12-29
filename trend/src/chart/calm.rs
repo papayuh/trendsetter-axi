@@ -12,11 +12,20 @@ use crate::num::{format_value, group_thousands};
 use crate::scale::Grain;
 use crate::summary::{self, Fmt, SeriesFacts};
 
-/// The most values of a series that are drawn as period means. A number of its
-/// own, never the width: a chart is drawn alike at every width.
-const MOST_VALUES: usize = 240;
+/// The most values of a series that are drawn as period means: ten years of
+/// days. A number of its own, never the width: a chart is drawn alike at every
+/// width.
+const MOST_VALUES: usize = 4000;
+/// A series of up to so many values takes the shortest period that is right
+/// for its steps; a longer one takes the shortest of them that leaves
+/// [`MOST_PERIODS`] or fewer, or the lines would lie over each other again.
+const SHORT: usize = 240;
+const MOST_PERIODS: usize = 60;
 /// How often two series change places before they lie over each other.
 const OVER: usize = 4;
+/// How many times as far as its means a line goes up and down to be lost in a
+/// thicket. A year of weather goes over 5 times as far, a slow rate 1.2 times.
+const ROAMS: f64 = 2.0;
 /// The least periods worth drawing.
 const LEAST_PERIODS: usize = 6;
 /// The blocks tried where the steps of x make no period of their own.
@@ -36,6 +45,21 @@ struct Grid {
     step: f64,
     /// Places from the first row to the last.
     len: usize,
+    /// A last period of under half its length is part of the one before.
+    joined: bool,
+}
+
+impl Grid {
+    /// How many periods of `size` steps there are. Of a long series a last one
+    /// of under half its steps belongs to the one before: the end of a line of
+    /// weeks is no single day.
+    fn periods(&self, size: usize) -> usize {
+        let left = self.len % size;
+        match (self.joined || self.len > SHORT) && left * 2 < size && self.len > size {
+            true => self.len / size,
+            false => self.len.div_ceil(size),
+        }
+    }
 }
 
 /// What [`apply`] draws: how long a period is and what it is counted in.
@@ -66,8 +90,10 @@ pub(super) struct Means {
     raw: Vec<Vec<(f64, f64)>>,
     /// Whether the names of all series end in one unit word, as `a_ms`, `b_ms`.
     one_word: bool,
-    /// Whether the last period stops before its full length.
+    /// Whether the last period stops before its full length, or runs past it.
     cut: bool,
+    /// So many values that where the lines end is not what they say.
+    long: bool,
 }
 
 /// Where an x stands: in months or days where every time is one.
@@ -110,7 +136,7 @@ fn grid(data: &Data) -> Option<Grid> {
         return None;
     }
     let len = ((all[all.len() - 1] - all[0]) / step).round() as usize + 1;
-    Some(Grid { from: all[0], step, len })
+    Some(Grid { from: all[0], step, len, joined: false })
 }
 
 /// The name of one step of the grid.
@@ -142,11 +168,12 @@ fn unit(axis: &Axis, step: f64) -> &'static str {
 /// The values of a series by period of `size` steps: the sum of each and how
 /// many there are.
 fn blocks(axis: &Axis, grid: &Grid, series: &Series, size: usize) -> Vec<(f64, usize)> {
-    let mut found = vec![(0.0, 0usize); grid.len.div_ceil(size)];
+    let mut found = vec![(0.0, 0usize); grid.periods(size)];
+    let last = found.len() - 1;
     for (x, y) in series.drawn() {
         let at = ((place(axis, x) - grid.from) / grid.step).round() as usize;
-        found[at.min(grid.len - 1) / size].1 += 1;
-        found[at.min(grid.len - 1) / size].0 += y;
+        let block = &mut found[(at.min(grid.len - 1) / size).min(last)];
+        *block = (block.0 + y, block.1 + 1);
     }
     found
 }
@@ -157,7 +184,7 @@ fn mean_of(&(sum, n): &(f64, usize)) -> Option<f64> {
 
 /// Whether enough periods hold a value.
 fn enough(data: &Data, grid: &Grid, size: usize) -> bool {
-    let mut held = vec![false; grid.len.div_ceil(size)];
+    let mut held = vec![false; grid.periods(size)];
     for series in &data.series {
         for (i, block) in blocks(&data.axis, grid, series, size).iter().enumerate() {
             held[i] |= block.1 > 0;
@@ -166,15 +193,16 @@ fn enough(data: &Data, grid: &Grid, size: usize) -> bool {
     held.iter().filter(|&&h| h).count() >= LEAST_PERIODS
 }
 
-/// Whether some pair of series, one of them jumpy, changes places [`OVER`]
-/// times or more: lines that keep apart can be read as they are.
-fn run_over(data: &Data) -> bool {
+/// Whether some pair of series changes places [`OVER`] times or more, one of
+/// them jumpy where `jumpy` asks for that: lines that keep apart can be read as
+/// they are.
+fn run_over(data: &Data, jumpy: bool) -> bool {
     let drawn: Vec<(bool, Vec<(f64, f64)>)> =
         data.series.iter().map(|s| (s.noisy, s.drawn().collect())).collect();
     drawn.iter().enumerate().any(|(i, a)| {
         drawn[i + 1..]
             .iter()
-            .any(|b| (a.0 || b.0) && annotate::changes(&a.1, &b.1) >= OVER)
+            .any(|b| (!jumpy || a.0 || b.0) && annotate::changes(&a.1, &b.1) >= OVER)
     })
 }
 
@@ -223,12 +251,42 @@ fn has_event(full: &Data, opts: &Options) -> bool {
     flat.is_some() || alone || marked.iter().any(|m| m.top)
 }
 
+/// The lengths of period that the last look at a chart may ask for, one after
+/// the other.
+pub(super) const LADDER: usize = 3;
+
+/// The periods for lines that were found to run into each other: the `rung`th
+/// of those that leave enough of them.
+fn asked(data: &Data, full: &Data, rung: usize) -> Option<Plan> {
+    if data.not_positive > 0 || data.too_large > 0 {
+        return None;
+    }
+    let grid = Grid { joined: true, ..grid(full)? };
+    let one = unit(&full.axis, grid.step);
+    let sizes: &[usize] = match one {
+        "day" => &[7, 14, 28],
+        "hour" => &[24, 168],
+        "month" => &[3, 12],
+        "week" => &[4, 13],
+        _ => &BLOCKS[3..],
+    };
+    let fits = |size: &&usize| enough(data, &grid, **size);
+    let size = *sizes.iter().filter(fits).nth(rung - 1)?;
+    Some(Plan { grid, size, one })
+}
+
 /// The periods to draw `data` in, when it holds several series on a regular x,
 /// jumpy ones running over each other, with at most [`MOST_VALUES`] values each
 /// and no event among them. `full` has every series, shown or not.
 fn plan(data: &Data, full: &Data, opts: &Options) -> Option<Plan> {
+    if opts.again.calm > 0 {
+        return asked(data, full, opts.again.calm);
+    }
     let most = data.series.iter().map(|s| s.drawn().count()).max()?;
-    if most > MOST_VALUES || !run_over(data) || has_event(full, opts) {
+    // Long lines that cross and cross again lie over each other however calmly
+    // each goes from value to value.
+    let jumps = run_over(data, true);
+    if most > MOST_VALUES || !(jumps || most > SHORT && run_over(data, false)) || has_event(full, opts) {
         return None;
     }
     // A mean of the values that a log scale can show is no mean of the data.
@@ -237,10 +295,13 @@ fn plan(data: &Data, full: &Data, opts: &Options) -> Option<Plan> {
     }
     let grid = grid(full)?;
     let one = unit(&full.axis, grid.step);
-    let fixed = match one {
-        "day" if matches!(full.axis, Axis::Time { grain: Grain::Day, .. }) => Some(7),
-        "hour" => Some(24),
-        "month" => Some(if grid.len >= 12 * LEAST_PERIODS { 12 } else { 3 }),
+    let few = |size: usize| most <= SHORT || grid.len.div_ceil(size) <= MOST_PERIODS;
+    // A day, a week and a year are whole at every one of these sizes.
+    let fixed: Option<&[usize]> = match one {
+        "day" if matches!(full.axis, Axis::Time { grain: Grain::Day, .. }) => Some(&[7, 28, 91]),
+        "hour" => Some(&[24, 168]),
+        "month" if grid.len >= 12 * LEAST_PERIODS => Some(&[12, 60]),
+        "month" => Some(&[3]),
         _ => None,
     };
     let calm = |size: usize| {
@@ -253,10 +314,36 @@ fn plan(data: &Data, full: &Data, opts: &Options) -> Option<Plan> {
         !found.iter().any(|means| crate::stats::noisy_from(means, range, opts.log, JUDGED))
     };
     let size = match fixed {
-        Some(size) => Some(size),
-        None => BLOCKS.into_iter().find(|&size| enough(data, &grid, size) && calm(size)),
+        Some(sizes) => sizes.iter().copied().find(|&size| few(size)),
+        None => BLOCKS.into_iter().find(|&size| few(size) && enough(data, &grid, size) && calm(size)),
     }?;
-    enough(data, &grid, size).then_some(Plan { grid, size, one })
+    (enough(data, &grid, size) && (jumps || parted(data, &grid, size))).then_some(Plan { grid, size, one })
+}
+
+/// Whether the means of `size` steps change places at most half as often as
+/// the values, and two lines that cross each travel [`ROAMS`] times as far as
+/// their means: waves that cross for good reason are no thicket, and nor is a
+/// line that goes its way calmly beside one that does not.
+fn parted(data: &Data, grid: &Grid, size: usize) -> bool {
+    let count = |lines: &[Vec<(f64, f64)>]| -> usize {
+        let pairs = lines.iter().enumerate().flat_map(|(i, a)| lines[i + 1..].iter().map(move |b| (a, b)));
+        pairs.map(|(a, b)| annotate::changes(a, b)).sum()
+    };
+    let values: Vec<Vec<(f64, f64)>> = data.series.iter().map(|s| s.drawn().collect()).collect();
+    let means: Vec<Vec<(f64, f64)>> = data
+        .series
+        .iter()
+        .map(|s| {
+            let found = blocks(&data.axis, grid, s, size);
+            found.iter().enumerate().filter_map(|(k, b)| Some((k as f64, mean_of(b)?))).collect()
+        })
+        .collect();
+    let travel = |line: &[(f64, f64)]| line.windows(2).map(|w| (w[1].1 - w[0].1).abs()).sum::<f64>();
+    let roams: Vec<bool> = values.iter().zip(&means).map(|(v, m)| travel(v) >= ROAMS * travel(m)).collect();
+    let both = (0..values.len()).any(|i| {
+        (i + 1..values.len()).any(|j| roams[i] && roams[j] && annotate::changes(&values[i], &values[j]) >= OVER)
+    });
+    both && count(&means) * 2 <= count(&values)
 }
 
 /// Replace the points of each series by the means of the periods.
@@ -264,17 +351,17 @@ fn apply(data: &mut Data, plan: &Plan) {
     let Plan { grid, size, one } = plan;
     let (size, axis) = (*size, &data.axis);
     let ends = line::x_ends(&data.series);
-    let periods = grid.len.div_ceil(size);
+    let periods = grid.periods(size);
     let at = |i: usize| x_of(axis, grid.from + i as f64 * grid.step);
     let starts: Vec<f64> = (0..periods).map(|k| at(k * size)).collect();
     // Each mean stands at the middle of the rows of its period.
     let middles: Vec<f64> = (0..periods)
-        .map(|k| (starts[k] + at(((k + 1) * size).min(grid.len) - 1)) / 2.0)
+        .map(|k| (starts[k] + at(if k + 1 == periods { grid.len } else { (k + 1) * size } - 1)) / 2.0)
         .collect();
     let (mut counts, mut means, mut raw) = (Vec::new(), Vec::new(), Vec::new());
     for series in &mut data.series {
         let found = blocks(axis, grid, series, size);
-        let inside = |x: f64| ((place(axis, x) - grid.from) / grid.step).round() as usize / size;
+        let inside = |x: f64| (((place(axis, x) - grid.from) / grid.step).round() as usize / size).min(periods - 1);
         let span = match (series.points.first(), series.points.last()) {
             (Some(first), Some(last)) => inside(first.0)..inside(last.0) + 1,
             _ => 0..0,
@@ -315,6 +402,7 @@ fn apply(data: &mut Data, plan: &Plan) {
         raw,
         one_word,
         cut: !grid.len.is_multiple_of(size),
+        long: grid.len > SHORT,
     });
     data.ids = None;
 }
@@ -357,7 +445,7 @@ impl Means {
         );
         let last = self.starts.len() - 1;
         // Short of values: in a series that has some in the period.
-        let short = |k: usize| self.counts.iter().any(|c| c[k] > 0 && c[k] < self.size);
+        let short = |k: usize| self.counts.iter().any(|c| c[k] > 0 && (c[k] < self.size || k == last && c[k] != self.size));
         let before = (0..last).filter(|&k| short(k)).count();
         if before > 0 {
             let (periods, hold) = if before == 1 { ("period", "holds") } else { ("periods", "hold") };
@@ -366,14 +454,17 @@ impl Means {
                 self.size
             ));
         }
-        if short(last) {
+        let more = self.counts.iter().map(|c| c[last]).max().unwrap_or(0);
+        if more > self.size {
+            note.push_str(&format!("; the last, from {}, holds {more} values", x(self.starts[last])));
+        } else if short(last) {
             let held: Vec<usize> =
                 self.counts.iter().map(|c| c[last]).filter(|&n| n > 0).collect();
             let what = match held[..] {
                 [n, ..] if held.len() == self.counts.len() && held.iter().all(|&m| m == n) => {
                     format!("{n} value{}", if n == 1 { "" } else { "s" })
                 }
-                _ => format!("fewer than {} values", self.size),
+                _ => format!("other than {} values", self.size),
             };
             note.push_str(&format!("; the last, from {}, holds {what}", x(self.starts[last])));
         }
@@ -466,6 +557,23 @@ impl Means {
         )
     }
 
+    /// Which of three long series or more lies highest over all of its values,
+    /// and which lowest: lines that cross all along end where they do by chance.
+    fn averages(&self, names: &[String], value: &dyn Fn(f64) -> String) -> String {
+        let all: Vec<f64> =
+            self.raw.iter().map(|s| s.iter().map(|p| p.1 / s.len() as f64).sum::<f64>()).collect();
+        let finest = 1 + super::smooth::decimals(&self.raw.iter().flatten().map(|p| p.1).collect::<Vec<_>>());
+        let shown = |i: usize| value(super::smooth::figures(all[i], 3, finest));
+        let by = |a: &usize, b: &usize| all[*a].total_cmp(&all[*b]);
+        let (Some(high), Some(low)) = ((0..all.len()).max_by(by), (0..all.len()).min_by(by)) else {
+            return String::new();
+        };
+        match shown(high) == shown(low) {
+            true => format!("all {} series average {}", names.len(), shown(high)),
+            false => format!("{} averages highest at {}, {} lowest at {}", names[high], shown(high), names[low], shown(low)),
+        }
+    }
+
     /// The sentence under the title, from the means: who ends above whom and
     /// since when. `alike` says the series share a unit.
     pub(super) fn sentence(
@@ -485,6 +593,9 @@ impl Means {
         if !ranked || ends.len() < names.len() {
             // Where each ends stands beside its line.
             return String::new();
+        }
+        if self.long && names.len() > 2 {
+            return self.averages(names, &long);
         }
         let peak = self.highest(names, &long, x);
         let ((mut high, mut top), (mut low, mut bottom)) = (ends[0], ends[0]);

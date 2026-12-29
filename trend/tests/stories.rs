@@ -50,12 +50,8 @@ fn two_columns_of_no_shared_unit_are_each_told_of_alone() {
     for phrase in COMPARING {
         assert!(!said.contains(phrase), "{phrase}: {said}");
     }
-    let price = said.as_str();
-    let prices: Vec<f64> = wheat().iter().map(|r| r.1).collect();
-    let low = prices.iter().copied().fold(f64::INFINITY, f64::min);
-    let high = prices.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    assert!(price.starts_with("wheat price "), "{said}");
-    assert!(price.contains(&format!("{low}")) && price.contains(&format!("{high}")), "{said}");
+    // Each from its first value to its last, the one that moved most first.
+    assert_eq!(said, "weekly wage went from 5 to 34, wheat price from 40 to 43");
 }
 
 #[test]
@@ -124,11 +120,11 @@ fn a_sentence_too_long_for_a_narrow_card_keeps_the_first_thing_said_of_each() {
         ("morning_readings_of_the_first_sensor", &zigzag),
         ("evening_readings", &[1.0, 2.0, 3.0, 4.0, 5.0]),
     ]);
-    // In full the first would add `; ends at 50.0`, and the whole would pass
-    // two lines of a 64 column card, which cuts the last clause: the evening.
+    // In full the first would say when it peaked and how low it went, and the
+    // whole would pass two lines of a 64 column card, which cuts the evening.
     assert_eq!(
         told(&all, false),
-        "morning_readings_of_the_first_sensor high 90.0 at @1, low 10.0 at @2; \
+        "morning_readings_of_the_first_sensor ranged from 10.0 to 90.0; \
          evening_readings rose 400% from 1.0 to 5.0"
     );
 }
@@ -155,7 +151,10 @@ fn a_spike_of_one_region_leads_the_sentence() {
     for (hour, region, pct) in errors() {
         csv.push_str(&format!("2026-03-{:02}T{:02}:00:00,{region},{pct}\n", 2 + hour / 24, hour % 24));
     }
-    let args = ["-x", "time", "-y", "error_pct", "--by", "region", "--unit", "%"];
+    let args = ["--auto", "-x", "time", "-y", "error_pct", "--by", "region", "--unit", "%"];
+    // Every row on its line: the stretch that left its level leads.
+    let plain = sentence("errors", &csv, &args[1..]);
+    assert!(plain.starts_with("ap-south ran 12 times its usual 0.595% from Mar 4, 02:00 to Mar 4, 05:00"), "{plain}");
     let said = sentence("errors", &csv, &args);
     let rows = errors();
     let most = |of: &dyn Fn(&str) -> bool| {

@@ -180,24 +180,29 @@ fn beside_the_series_of_the_event_the_lines_too_close_to_tell_apart_are_fainter(
         assert!(cells.iter().any(|c| c.0 == 2), "{plain}");
         assert!(cells.iter().any(|c| c.0 != 2), "{plain}");
         for (series, tone) in cells {
-            let wanted = if series == 2 { Tone::Series(2) } else { Tone::Faint(series) };
+            let wanted = if series == 2 { Tone::Series(2) } else { if theme.light() { Tone::Quiet } else { Tone::Dim(series) } };
             assert_eq!(tone, wanted, "{theme:?} series {series}\n{plain}");
         }
-        let quiet = |i| Role::Paint { fg: Tone::Faint(i), bg: Tone::Ground };
+        let beside = |i| if theme.light() { Tone::Quiet } else { Tone::Dim(i) };
+        let quiet = |i| Role::Paint { fg: beside(i), bg: Tone::Ground };
         let labels = [(0, quiet(0)), (1, quiet(1)), (2, Role::Label), (3, quiet(3))];
         assert_eq!(label_tones(&frame), labels, "{plain}");
-        let said = "us, eu and sa are drawn fainter: they lie too close to tell apart";
+        // On a light card no hue is quieter than another and still read.
+        let said = match theme.light() {
+            true => "us, eu and sa are in one tone: they lie too close to tell apart",
+            false => "us, eu and sa are drawn fainter: they lie too close to tell apart",
+        };
         assert!(notes(&frame).contains(said), "{}", notes(&frame));
         assert!(!notes(&frame).contains("in places"), "{}", notes(&frame));
         let colours: Vec<u8> = frame.meta.plots[0].series.iter().map(|s| s.color).collect();
-        let faint = |i: usize| theme.faint(i);
+        let faint = |i: usize| theme.tone(beside(i));
         assert_eq!(colours, [faint(0), faint(1), theme.series(2), faint(3)]);
-        // Each is seen on the panel and is a tone of its own.
+        // Each is read on the panel, and on a dark one is a tone of its own.
         for (i, &tone) in [faint(0), faint(1), faint(3)].iter().enumerate() {
             let (a, b) = (luminance(tone), luminance(theme.tone(Tone::Panel)));
             let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-            assert!(contrast >= 1.5, "{theme:?} {i}: {contrast}");
-            assert_eq!(colours.iter().filter(|&&c| c == tone).count(), 1, "{theme:?}");
+            assert!(contrast >= 4.5, "{theme:?} {i}: {contrast}");
+            assert_eq!(colours.iter().filter(|&&c| c == tone).count(), if theme.light() { 3 } else { 1 }, "{theme:?}");
         }
     }
 }

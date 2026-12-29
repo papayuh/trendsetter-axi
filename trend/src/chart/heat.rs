@@ -12,11 +12,13 @@ use std::collections::HashMap;
 use super::bar::{name_of, value_labels};
 use crate::num::{derived, full_grouped, tidy};
 use super::bar::averaged;
+use super::order::calendar_order;
 use super::{draw_summary, time_range, wrap_notes, Combine, Folded, Options};
 use crate::canvas::{Canvas, Role};
 use crate::data::{Column, Kind, Table, Value};
 use crate::error::{Error, Result};
 use crate::frame::{Frame, Meta, Surface};
+use crate::hits::{clean, short, Hits};
 use crate::scale::Grain;
 use crate::summary::{self, Fmt};
 use crate::theme::HEAT_DARK;
@@ -62,6 +64,8 @@ pub const SHADES: [char; 5] = ['·', '░', '▒', '▓', '█'];
 const MAX_CELL: usize = 8;
 const NAME_CELLS: usize = 16;
 const NUMBER_COLUMNS: usize = 40;
+/// Up to this many columns of names each one is written, cut if it has to be.
+const NAMED_COLUMNS: usize = 20;
 const DEFAULT_ROWS: usize = 60;
 /// Colour steps on each side of zero, or in the whole of a one-sided scale.
 const STEPS: i32 = HEAT_DARK.len() as i32;
@@ -108,8 +112,8 @@ fn fullest(
     (!said.is_empty()).then(|| said.join(" · "))
 }
 
-/// The cells of counts in words: `busiest Tue 14:00 with 312; quietest Sun
-/// 04:00 with 3`. Cells are `(row, column, count)`. `None` where all are alike.
+/// The cells of counts in words: `Tue 14:00 is busiest with 312; Sun
+/// 04:00 is quietest with 3`. Cells are `(row, column, count)`. `None` where all are alike.
 fn busiest(cells: &[(&str, &str, f64)], hours: bool, value: &dyn Fn(f64) -> String) -> Option<String> {
     let cells: Vec<_> = cells.iter().filter(|c| c.2.is_finite()).collect();
     let most = cells.iter().map(|c| c.2).reduce(f64::max)?;
@@ -127,9 +131,11 @@ fn busiest(cells: &[(&str, &str, f64)], hours: bool, value: &dyn Fn(f64) -> Stri
     let side = |word: &str, v: f64| {
         let mut held = cells.iter().filter(|c| c.2 == v);
         let first = held.next().map(|c| name(c)).unwrap_or_default();
-        match held.count() {
-            0 => format!("{word} {first} with {}", value(v)),
-            more => format!("{word} {first} with {}, as {} {more} more", value(v), if more == 1 { "is" } else { "are" }),
+        // Three or more stand for no one thing.
+        match (held.next(), held.next()) {
+            (None, _) => Some(format!("{first} is {word} with {}", value(v))),
+            (Some(second), None) => Some(format!("{first} and {} are {word} with {}", name(second), value(v))),
+            _ => None,
         }
     };
     let quiet = cells.iter().filter(|c| c.2 == least).count();
@@ -137,9 +143,10 @@ fn busiest(cells: &[(&str, &str, f64)], hours: bool, value: &dyn Fn(f64) -> Stri
         let many = |n: usize| crate::num::group_thousands(&n.to_string());
         format!("{} of {} cells are 0", many(quiet), many(cells.len()))
     } else {
-        side("quietest", least)
+        side("quietest", least).unwrap_or_default()
     };
-    Some(format!("{}; {low}", side("busiest", most)))
+    let high = side("busiest", most)?;
+    Some(if low.is_empty() { high } else { format!("{high}; {low}") })
 }
 
 /// The rows of a week, or of each date of a shorter stretch, and where each
@@ -296,11 +303,13 @@ pub fn counted_by_hour(table: &Table, time: usize, zone: &Zone) -> Result<(Table
     let column = &table.columns[time];
     let week = Week::of(column, zone)?;
     let mut counts = vec![[0u32; 24]; week.names.len()];
+    let mut held = vec![Vec::new(); week.names.len() * 24];
     let mut at = Vec::new();
-    for v in &column.values {
+    for (i, v) in column.values.iter().enumerate() {
         if let Value::Time { ms, .. } = v {
             let (row, hour) = week.cell(week.hour_of(*ms));
             counts[row][hour] += 1;
+            held[row * 24 + hour].push(i);
             at.push(*ms);
         }
     }
@@ -332,7 +341,7 @@ pub fn counted_by_hour(table: &Table, time: usize, zone: &Zone) -> Result<(Table
     let (grid, spec) = week.table(table, ("rows", None), &cells, notes);
     let totals = counts.iter().map(|row| Some(f64::from(row.iter().sum::<u32>()))).collect();
     let side = ("total", totals);
-    Ok((grid, spec, Folded { about, each: None, side }))
+    Ok((grid, spec, Folded { about, each: None, side, rows: held, value: None }))
 }
 
 /// Column `value` folded by hour: a cell is the plain mean of the rows that
@@ -346,8 +355,9 @@ pub fn values_by_hour(
     let week = Week::of(&table.columns[time], &opts.zone)?;
     let column = &table.columns[value];
     let mut sums = vec![[(0.0f64, 0usize); 24]; week.names.len()];
+    let mut rows = vec![Vec::new(); week.names.len() * 24];
     let (mut skipped, mut whole) = (0, true);
-    for (t, v) in table.columns[time].values.iter().zip(&column.values) {
+    for (i, (t, v)) in table.columns[time].values.iter().zip(&column.values).enumerate() {
         match (t, v) {
             (Value::Time { ms, .. }, Value::Num(v)) if v.abs() <= HUGE => {
                 let (row, hour) = week.cell(week.hour_of(*ms));
@@ -355,6 +365,7 @@ pub fn values_by_hour(
                 whole &= v.fract() == 0.0;
                 held.0 += v;
                 held.1 += 1;
+                rows[row * 24 + hour].push(i);
             }
             _ => skipped += 1,
         }
@@ -413,7 +424,7 @@ pub fn values_by_hour(
         })
         .collect();
     let side = (if total { "total" } else { "mean" }, figures);
-    Ok((grid, spec, Folded { about, each: Some(each), side }))
+    Ok((grid, spec, Folded { about, each: Some(each), side, rows, value: Some(value) }))
 }
 
 /// A mean as a cell holds it: beside whole numbers, one decimal at most.
@@ -438,7 +449,7 @@ fn cell_labels(values: &[f64]) -> Vec<String> {
 }
 
 /// A mean to three digits, and never fewer than the whole number.
-fn three_digits(v: f64) -> f64 {
+pub(super) fn three_digits(v: f64) -> f64 {
     if v == 0.0 || v.abs() >= 100.0 {
         return v.round();
     }
@@ -446,7 +457,7 @@ fn three_digits(v: f64) -> f64 {
     (v * step).round() / step
 }
 
-/// `highest Sat 19:00, 2.31 on average; lowest Tue 04:00, 0.21`.
+/// `Sat 19:00 is highest at 2.31 on average; Tue 04:00 is lowest at 0.21`.
 fn extremes(cells: &[(&str, &str, f64)], each: &str, value: &dyn Fn(f64) -> String) -> String {
     let name = |c: &(&str, &str, f64)| match c.1.parse::<u32>() {
         Ok(hour) => format!("{} {hour:02}:00", c.0),
@@ -456,9 +467,11 @@ fn extremes(cells: &[(&str, &str, f64)], each: &str, value: &dyn Fn(f64) -> Stri
         let mut held = cells.iter().filter(|c| c.2 == v);
         let first = held.next().map(name).unwrap_or_default();
         let each = if each.is_empty() { String::new() } else { format!(" {each}") };
-        match held.count() {
-            0 => format!("{word} {first}, {}{each}", value(v)),
-            more => format!("{word} {first}, {}{each}, as {} {more} more", value(v), if more == 1 { "is" } else { "are" }),
+        // Three or more stand for no one thing.
+        match (held.next(), held.next()) {
+            (None, _) => Some(format!("{first} is {word} at {}{each}", value(v))),
+            (Some(second), None) => Some(format!("{first} and {} are {word} at {}{each}", name(second), value(v))),
+            _ => None,
         }
     };
     let most = cells.iter().map(|c| c.2).fold(f64::NEG_INFINITY, f64::max);
@@ -466,7 +479,10 @@ fn extremes(cells: &[(&str, &str, f64)], each: &str, value: &dyn Fn(f64) -> Stri
     if most == least {
         return format!("every cell is {}", value(most));
     }
-    format!("{}; {}", side("highest", most, each), side("lowest", least, ""))
+    let said = [side("highest", most, each), side("lowest", least, "")];
+    // Which are lowest says nothing where no one is highest.
+    let low = said[1].as_ref().map_or(String::new(), |low| format!("; {low}"));
+    said[0].as_ref().map_or(String::new(), |high| format!("{high}{low}"))
 }
 
 /// How light or full the plain-text glyph of a value is, of 256. Without
@@ -577,7 +593,7 @@ impl Scale {
 
 /// Where the top cells are more than twice the 90th percentile, the 95th:
 /// the value the top colour starts at.
-fn capped(values: &[f64]) -> Option<f64> {
+pub(super) fn capped(values: &[f64]) -> Option<f64> {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
     let at = |q: f64| {
@@ -626,7 +642,8 @@ fn whole_label(v: f64) -> String {
 }
 
 /// The categories of one axis, in drawing order, and each row's category.
-fn categories(table: &Table, column: usize, rows: &[usize]) -> (Vec<String>, Vec<usize>) {
+/// With `calendar`, text that is all weekdays or all months takes their order.
+fn categories(table: &Table, column: usize, rows: &[usize], calendar: bool) -> (Vec<String>, Vec<usize>) {
     let column = &table.columns[column];
     let mut names: Vec<(String, f64)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -648,6 +665,9 @@ fn categories(table: &Table, column: usize, rows: &[usize]) -> (Vec<String>, Vec
     let mut order: Vec<usize> = (0..names.len()).collect();
     if column.kind != Kind::Text {
         order.sort_by(|&a, &b| names[a].1.total_cmp(&names[b].1));
+    } else if calendar {
+        let text: Vec<String> = names.iter().map(|n| n.0.clone()).collect();
+        order = calendar_order(&text).unwrap_or(order);
     }
     let mut place = vec![0; names.len()];
     for (at, &i) in order.iter().enumerate() {
@@ -655,6 +675,15 @@ fn categories(table: &Table, column: usize, rows: &[usize]) -> (Vec<String>, Vec
     }
     let sorted = order.iter().map(|&i| names[i].0.clone()).collect();
     (sorted, of_row.iter().map(|&i| place[i]).collect())
+}
+
+/// A label over every column, each cut to its cell where names would touch.
+/// None where the cut ones could not be told apart.
+fn every_label(names: &[String], x: usize, cell: usize) -> Option<Vec<(usize, String)>> {
+    let mut seen = std::collections::HashSet::new();
+    let texts: Vec<String> = names.iter().map(|n| truncate(n, cell.saturating_sub(1).min(NAME_CELLS))).collect();
+    let apart = cell > 3 && texts.iter().all(|t| seen.insert(t));
+    apart.then(|| texts.into_iter().enumerate().map(|(i, text)| (x + i * cell, text)).collect())
 }
 
 /// Column labels as `(column, text)`: every `k`th, the smallest `k` at which
@@ -736,10 +765,26 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
             (rows, closed) = (kept, Some(note));
         }
     }
-    let (x_names, x_of) = categories(table, spec.x, &rows);
-    let (y_names, y_of) = categories(table, spec.y, &rows);
+    // A grid folded from times comes in its own order.
+    let calendar = !opts.as_is && opts.folded.is_none();
+    let (x_names, x_of) = categories(table, spec.x, &rows, calendar);
+    let (mut y_names, mut y_of) = categories(table, spec.y, &rows, calendar);
+    // The figures beside a fold stand in the order of its own rows.
+    if opts.folded.is_none() && !opts.order.is_empty() {
+        let mut places: Vec<usize> = (0..y_names.len()).collect();
+        super::order::places_listed(&mut places, &opts.order, &y_names);
+        let mut now = vec![0; places.len()];
+        for (at, &i) in places.iter().enumerate() {
+            now[i] = at;
+        }
+        y_names = places.iter().map(|&i| y_names[i].clone()).collect();
+        y_of = y_of.iter().map(|&i| now[i]).collect();
+    }
 
     let mut sums: HashMap<(usize, usize), (f64, usize)> = HashMap::new();
+    // The rows of the file behind each cell: a grid folded from times has rows
+    // of its own.
+    let mut behind: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let (mut missing, mut too_large) = (0usize, 0usize);
     for (i, &row) in rows.iter().enumerate() {
         match z.values[row] {
@@ -747,6 +792,11 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
                 let cell = sums.entry((y_of[i], x_of[i])).or_insert((0.0, 0));
                 cell.0 += v;
                 cell.1 += 1;
+                let held = behind.entry((y_of[i], x_of[i])).or_default();
+                match opts.folded.as_ref().map(|f| &f.rows).or(opts.counted.as_ref()) {
+                    Some(rows) => held.extend(rows.get(row).into_iter().flatten()),
+                    None => held.push(row),
+                }
             }
             Value::Num(_) => too_large += 1,
             _ => missing += 1,
@@ -754,10 +804,10 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
     }
     // Several rows in a cell are added, or averaged: asked, or a column that
     // never adds up.
-    let mean = opts.folded.is_none() && averaged(z, opts);
     let shared = sums.values().filter(|s| s.1 > 1).count();
+    let mean = shared > 0 && opts.folded.is_none() && averaged(z, opts);
     if mean {
-        for held in sums.values_mut() {
+        for held in sums.values_mut().filter(|s| s.1 > 1) {
             *held = (derived(held.0 / held.1 as f64), held.1);
         }
     }
@@ -780,7 +830,11 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
     let x = name_cells + 1;
     let available = width - x;
     let columns = x_names.len().min(available);
-    let mut cell_width = (available / columns).clamp(1, MAX_CELL);
+    // Names are written over cells as wide as the longest, where there is room.
+    let named = table.columns[spec.x].kind == Kind::Text && x_names.len() <= NAMED_COLUMNS;
+    let longest = x_names.iter().map(|n| str_width(n)).max().unwrap_or(0).min(NAME_CELLS);
+    let widest_cell = if named { MAX_CELL.max(longest + 1) } else { MAX_CELL };
+    let mut cell_width = (available / columns).clamp(1, widest_cell);
     // The figure of each row stands right of the grid, where the cells stay
     // wide enough for what they held without it.
     let side = opts.folded.as_ref().map(|f| {
@@ -791,7 +845,7 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
     });
     let side = side.filter(|(head, texts)| {
         let need = 1 + texts.iter().map(|t| str_width(t)).chain([str_width(head)]).max().unwrap_or(0);
-        let narrower = (available.saturating_sub(need) / columns).min(MAX_CELL);
+        let narrower = (available.saturating_sub(need) / columns).min(widest_cell);
         let held: Vec<f64> = sums.values().map(|s| s.0).collect();
         let widest = cell_labels(&held).iter().map(|l| str_width(l)).max().unwrap_or(0);
         let kept = columns == x_names.len()
@@ -1116,6 +1170,43 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
             paint(&mut canvas, at, top + r, shown(v), cell_width, text);
         }
     }
+    // What each tile is, for a hand on it: the figure it was painted by, and
+    // apart from that how many rows went into it.
+    let mut hits = Hits::new(columns * cell_width, shown_rows).tiled();
+    let hour = |names: &[String], column: usize, i: usize| match names[i].parse::<u8>() {
+        Ok(h) if h < 24 && (opts.folded.is_some() || table.columns[column].is_hours()) => format!("{h:02}:00"),
+        _ => clean(&names[i]),
+    };
+    let z_name = clean(&z.name);
+    let counts = counts || opts.counted.is_some();
+    for (r, cells) in grid.iter().enumerate() {
+        for (c, value) in cells.iter().enumerate() {
+            let place = format!("{}, {}", hour(&y_names, spec.y, r), hour(&x_names, spec.x, c));
+            let rows = behind.get(&(r, c)).cloned().unwrap_or_default();
+            let how = match &opts.folded {
+                Some(folded) => folded.side.0,
+                None if mean => "mean",
+                None => "total",
+            };
+            let said = match value {
+                None if opts.folded.is_some() => format!("{place}: no rows"),
+                None => format!("{place}: no value"),
+                Some(_) if counts && rows.is_empty() => format!("{place}: 0 rows"),
+                Some(_) if counts => place,
+                Some(v) if rows.len() == 1 => format!("{place}: {z_name} {}", short(*v)),
+                Some(v) => format!("{place}: {how} {z_name} {}", short(*v)),
+            };
+            let hit = hits.add(said, rows);
+            for k in 0..cell_width {
+                hits.put(c * cell_width + k, r, hit);
+            }
+        }
+    }
+    let value = match &opts.folded {
+        Some(folded) => folded.value,
+        None => opts.counted.is_none().then_some(spec.z),
+    };
+    canvas.lies_under((x, top, columns * cell_width, shown_rows), hits.summed_by(value.into_iter().collect()).done());
     if let Some((head, texts)) = &side {
         let from = x + columns * cell_width + 1;
         let wide = texts.iter().map(|t| str_width(t)).chain([str_width(head)]).max().unwrap_or(0);
@@ -1124,7 +1215,13 @@ fn draw(table: &Table, spec: &HeatSpec, opts: &Options) -> Result<(Frame, HeatMe
             canvas.text(from + wide - str_width(text), top + r, text, Role::Subtitle, None);
         }
     }
-    let (names, ticked) = column_labels(&x_names[..columns], x, cell_width, width);
+    let mut labelled = column_labels(&x_names[..columns], x, cell_width, width);
+    if named && labelled.0.len() < columns {
+        if let Some(all) = every_label(&x_names[..columns], x, cell_width) {
+            labelled = (all, false);
+        }
+    }
+    let (names, ticked) = labelled;
     for (at, name) in names {
         if ticked {
             canvas.put(at, axis_row, '▏', Role::XTick, None);

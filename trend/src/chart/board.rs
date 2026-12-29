@@ -104,7 +104,7 @@ impl Span {
         }
     }
 
-    fn reach(&self, cells: usize) -> Reach {
+    pub(super) fn reach(&self, cells: usize) -> Reach {
         let (min, max) = if self.log {
             let (a, b) = (self.lo.log10(), self.hi.log10());
             // Under a third of a decade a log axis has no tick to show.
@@ -122,7 +122,7 @@ impl Span {
         }
     }
 
-    fn ticks(&self, reach: &Reach, limit: usize, unit: Option<Unit>) -> Vec<XTick> {
+    pub(super) fn ticks(&self, reach: &Reach, limit: usize, unit: Option<Unit>) -> Vec<XTick> {
         let named = |label: String| unit.map_or(label.clone(), |u| u.apply(&label));
         if !self.log {
             let mut ticks: Vec<XTick> = number_ticks(&reach.scale, limit)
@@ -212,7 +212,7 @@ pub(super) struct Board {
     pub rows: Vec<usize>,
     /// The names as drawn.
     pub names: Names,
-    surface: Surface,
+    pub surface: Surface,
 }
 
 fn taken(columns: &[Column]) -> usize {
@@ -372,6 +372,11 @@ impl Board {
             _ => 0,
         };
         self.canvas.put(self.x + cell, row, ch, role, Some(series));
+    }
+
+    /// Leave a panel cell empty.
+    pub fn clear(&mut self, cell: usize, row: usize) {
+        self.put(cell, row, ' ', Tone::Panel);
     }
 
     /// Whether a panel cell shows this glyph.

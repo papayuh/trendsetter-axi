@@ -10,7 +10,7 @@ The tool cannot read the question. The assistant can, so the question reaches th
 | Argument | Values | Meaning |
 | --- | --- | --- |
 | `--lead` | `highest`, `lowest` | The end the question asks about. It goes first, is lit, and leads the sentence. |
-| `--better` | `higher`, `lower` | Which way is good. The words become best and worst, improved and worsened. With no `--lead`, the good end leads. |
+| `--better` | `higher`, `lower` | Which way is good. The words become best and worst, improved and worsened. With no `--lead`, the title says what leads: an end it asks for (slowest, best), and of lines the one it names or the way it speaks of (slower, falling). Where it says nothing, the good end leads, and of lines the one that moved most. |
 | `--unit` | text | What a value is, in the person's words (`million people`, `insects per plot`). It replaces the column name after every value. |
 | `--index`, `--since X` | | Lines of unlike sizes as percent change from their first value, or from X (daily series that jump: from the week before X). All rows are drawn. Real values stay in the labels and the sentence. |
 
@@ -62,7 +62,7 @@ or bad.
 
 | Kind | Asked | Drawn | Marked | Sentence | Chart |
 | --- | --- | --- | --- | --- | --- |
-| T1 a long history | what has it done | a line through every value where it is calm, an axis that fits the data | each turn the sentence names | the path in order: `from 4.1% in Jan 2001 up to 11.3% in Feb 2010, down to 3.3% in Nov 2019, up to 13.7% in Apr 2020, down to 3.1% in Sep 2022, ends at 4.4%` | yes |
+| T1 a long history | what has it done | a line through every value where it is calm, an axis that fits the data | each turn the sentence names | the path in two turns, each the furthest of its leg: `fell from 4.1% in Jan 2001 to 3.1% in Sep 2022 and ended at 4.4%` | yes |
 | T2 noisy, better or worse | is it getting better | period means, the single days as dots | first and last period | `temp max c rose 2.1 (39%), from 5.42 in the first 10 weeks to 7.52 in the last 10: better` (`: better` with `--better`); a slow drift with a clear slope over all rows: `resting hr fell 3.5%, from 62.9 in Jan to 60.7 in Dec: better`; else `no clear change: 35.43 min in the first 3 weeks, 38.07 min in the last 3` | yes |
 | T3 a step | when did it change | line, the means broken at the step | the step, with size, day and the row's id | `kb gzip jumped 188.7 KB on Nov 5, from 312.7 to 501.4; ends at 501.4 KB`, the id in the mark: `+188.7 KB, Nov 5 · 280defe` | yes |
 | T4 a spike or an outage | what happened | line; a short event of a long series again in a zoom panel below | the peak, the raised stretch | `latency ms averages 189.8 from 20:14:05 to 20:31:55 and 23.79 before and after; high 327 at 20:27:45` | yes |
@@ -89,13 +89,14 @@ or bad.
 
 | Kind | Asked | Sentence | Chart |
 | --- | --- | --- | --- |
-| H1 when is it busiest | hours by weekdays (`heat -x TIME`; `-z COL` for the mean of the rows, `--sum` for totals) | `busiest Mon 11:00 with 181; 96 of 168 cells are 0`; with `-z`: `highest Tue 19:00, 2.140 kWh on average; lowest Mon 04:00, 0.251 kWh` | heat map |
+| H1 when is it busiest | hours by weekdays (`heat -x TIME`; `-z COL` for the mean of the rows, `--sum` for totals) | `Mon 11:00 is busiest with 181; 96 of 168 cells are 0`; with `-z`: `Tue 19:00 is highest at 2.14 kWh on average; Mon 04:00 is lowest at 0.251 kWh` | heat map |
 
 ## No chart
 
 | Kind | Asked | Answer |
 | --- | --- | --- |
-| N1 one number | how many this week | a sentence |
+| N1 one number, nothing behind it | how many this week | a sentence |
+| N1 now, with a history | how much of X is online now | a line of the whole history, its last value named |
 | N2 a lookup | what runs on each port | a table |
 | N3 a choice with several facts | which plan | a small table and a sentence |
 | N4 one name from four or fewer | which of the three is cheapest | a sentence with the numbers |

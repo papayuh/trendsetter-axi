@@ -26,6 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup target add ${{ matrix.target }}
+      # Zstandard (for Parquet) is C: on Linux zig compiles it for each target and links.
+      - if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          echo "CARGO_ZIGBUILD_ZIG_PATH=$RUNNER_TEMP/zig/bin/python-zig" >> "$GITHUB_ENV"
       - name: Build
         shell: bash
         env:
@@ -34,11 +41,12 @@ jobs:
         run: |
           # no path of the build machine in the program
           flags="--remap-path-prefix=$GITHUB_WORKSPACE=. --remap-path-prefix=$HOME=~"
+          build=build
           case "${{ matrix.target }}" in
-            *linux*) flags="$flags -C linker=rust-lld" ;;
+            *linux*) build=zigbuild ;;
             *windows*) flags="$flags -C target-feature=+crt-static" ;;
           esac
-          RUSTFLAGS="$flags" cargo build --release --locked --manifest-path trend/Cargo.toml --target ${{ matrix.target }}
+          RUSTFLAGS="$flags" cargo $build --release --locked --manifest-path trend/Cargo.toml --target ${{ matrix.target }}
       - name: Draw a chart with it
         shell: bash
         run: |

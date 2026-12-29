@@ -205,7 +205,7 @@ fn keeps(csv: &str, args: &[&str], range: &[&str], keep: impl Fn(&str) -> bool, 
         let stats = |out: &str| out.rsplit_once("\n\n").unwrap().1.to_string();
         assert_eq!(stats(&cut), stats(&want), "{cut}\n{want}");
     }
-    let drawn = |out: &str| flat(&chart(out)).split(" rows ").next().unwrap().trim_end_matches(" ·").to_string();
+    let drawn = |out: &str| flat(&chart(out)).split(&format!(" {note}")).next().unwrap().trim_end_matches(" ·").to_string();
     assert_eq!(drawn(&cut), drawn(&want), "{cut}\n{want}");
 }
 
@@ -215,30 +215,30 @@ fn a_range_keeps_both_ends_and_all_of_a_time() {
     for i in 0..60 {
         months.push_str(&format!("{}-{:02},{}\n", 1949 + i / 12, i % 12 + 1, 100 + i * i % 71));
     }
-    let args = ["line", "--stats", "-w", "90"];
+    let args = ["line", "--auto", "--stats", "-w", "90"];
     let in_years = |x: &str| ("1950".."1952").contains(&x);
-    keeps(&months, &args, &["--from", "1950", "--to", "1951"], in_years, "rows from 1950 to 1951 only");
+    keeps(&months, &args, &["--from", "1950", "--to", "1951"], in_years, "month from 1950 to 1951 only");
     let some = |x: &str| ("1950-03".."1951-08").contains(&x);
-    keeps(&months, &args, &["--from=1950-03", "--to=1951-07"], some, "rows from 1950-03 to 1951-07 only");
-    keeps(&months, &args, &["--from", "1952"], |x| x >= "1952", "rows from 1952 only");
-    keeps(&months, &args, &["--to", "March 1950"], |x| x <= "1950-03", "rows to March 1950 only");
-    keeps(&months, &args, &["--to", "1950Q2"], |x| x <= "1950-06", "rows to 1950Q2 only");
+    keeps(&months, &args, &["--from=1950-03", "--to=1951-07"], some, "month from 1950-03 to 1951-07 only");
+    keeps(&months, &args, &["--from", "1952"], |x| x >= "1952", "month from 1952 only");
+    keeps(&months, &args, &["--to", "March 1950"], |x| x <= "1950-03", "month to March 1950 only");
+    keeps(&months, &args, &["--to", "1950Q2"], |x| x <= "1950-06", "month to 1950Q2 only");
 
     let mut days = String::from("at,v\n");
     for d in 1..=28 {
         days.push_str(&format!("2026-02-{d:02} 23:30,{d}\n"));
     }
     let week = |x: &str| ("2026-02-05".."2026-02-12").contains(&x);
-    keeps(&days, &args, &["--from", "2026-02-05", "--to", "2026-02-11"], week, "rows from 2026-02-05 to 2026-02-11 only");
+    keeps(&days, &args, &["--from", "2026-02-05", "--to", "2026-02-11"], week, "at from 2026-02-05 to 2026-02-11 only");
 
     let numbers: String = (0..50).fold("n,v\n".to_string(), |s, i| format!("{s}{i},{}\n", i * 3 % 11));
     let mid = |x: &str| (10..=20).contains(&x.parse::<i32>().unwrap());
-    keeps(&numbers, &args, &["--from", "10", "--to", "20"], mid, "rows from 10 to 20 only");
-    keeps(&numbers, &["scatter", "-x", "n", "-y", "v", "--stats"], &["--from", "10", "--to", "20"], mid, "rows from 10 to 20 only");
+    keeps(&numbers, &args, &["--from", "10", "--to", "20"], mid, "n from 10 to 20 only");
+    keeps(&numbers, &["scatter", "-x", "n", "-y", "v", "--stats"], &["--from", "10", "--to", "20"], mid, "n from 10 to 20 only");
 
     let years = csv_of(&years());
     let fifties = |x: &str| x >= "1950";
-    keeps(&years, &["-x", "year", "-y", "v", "--per", "year", "--stats"], &["--from", "1950"], fifties, "rows from 1950 only");
+    keeps(&years, &["-x", "year", "-y", "v", "--per", "year", "--stats"], &["--from", "1950"], fifties, "year from 1950 only");
 }
 
 #[test]
@@ -246,14 +246,14 @@ fn a_range_that_cannot_be_kept_says_why() {
     let months = "month,v\n1949-01,1\n1949-02,2\n1950-01,3\n";
     let names = "name,v\na,1\nb,2\n";
     for (csv, args, want) in [
-        (names, &["--from", "1950"][..], "--from needs a time or number x"),
-        (names, &["-x", "name", "--to", "1950"][..], "--to needs a time or number x"),
-        (months, &["--from", "195o"][..], "cannot read '195o' as a time\n  write it like 1950 or 1950-03-01"),
-        (months, &["--from", "3/4/1949"][..], "cannot read '3/4/1949' as a time"),
-        (months, &["--from", "1950", "--to", "1949"][..], "--from 1950 is after --to 1949"),
-        (months, &["--from", "1960"][..], "no row from 1960\n  month runs from 1949-01-01 to 1950-01-01"),
-        ("n,v\n1,2\n2,3\n", &["--to", "x"][..], "cannot read 'x' as a number"),
-        ("year,v\n1949,1\n1950,2\n", &["--to", "1900"][..], "year runs from 1949 to 1950"),
+        (names, &["--auto", "--from", "1950"][..], "--from needs a time or number x"),
+        (names, &["--auto", "-x", "name", "--to", "1950"][..], "--to needs a time or number x"),
+        (months, &["--auto", "--from", "195o"][..], "cannot read '195o' as a time\n  write it like 1950 or 1950-03-01"),
+        (months, &["--auto", "--from", "3/4/1949"][..], "cannot read '3/4/1949' as a time"),
+        (months, &["--auto", "--from", "1950", "--to", "1949"][..], "--from 1950 is after --to 1949"),
+        (months, &["--auto", "--from", "1960"][..], "no row where month is from 1960\n  month runs from 1949-01-01 to 1950-01-01"),
+        ("n,v\n1,2\n2,3\n", &["--auto", "--to", "x"][..], "cannot read 'x' as a number"),
+        ("year,v\n1949,1\n1950,2\n", &["--auto", "--to", "1900"][..], "year runs from 1949 to 1950"),
     ] {
         let (code, out, err) = run(args, csv);
         assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
@@ -302,8 +302,8 @@ fn a_scatter_says_what_its_two_figures_are() {
         let words: Vec<&str> = said.split(' ').collect();
         assert_eq!(words[..2], ["tip", "averages"], "{said}");
         // The end is the largest x of the low group, which it holds.
-        let at = words.windows(2).position(|w| w == ["up", "to"]).unwrap() + 2;
-        let to: f64 = words[at].trim_end_matches([',', ')']).parse().unwrap();
+        let at = words.windows(2).position(|w| w[0] == "or" && w[1].starts_with("less")).unwrap() - 1;
+        let to: f64 = words[at].trim_start_matches('$').parse().unwrap();
         let under: Vec<f64> = points.iter().filter(|p| p.0 <= to).map(|p| p.1).collect();
         assert!(under.len() >= points.len() / 5, "{said}");
         let mean = under.iter().sum::<f64>() / under.len() as f64;

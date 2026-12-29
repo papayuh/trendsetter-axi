@@ -7,7 +7,7 @@ use crate::canvas::Resolution;
 use crate::chart::heat::HeatSpec;
 use crate::chart::bar::{Cycle, VersusSide};
 use crate::chart::{self, annotate, Better, End, more, spark::SparkSpec, facet::FacetSpec, bar::BarSpec, line::LineSpec, scatter::ScatterSpec, Options};
-use crate::data::{between, derive, id_name, last, load, numbering, pick, without_ids};
+use crate::data::{between, derive, dirty, id_name, last, load, numbering, pick, without_ids};
 use crate::data::{Column, Kind, Table, Value};
 use crate::error::{Error, Result};
 use crate::follow;
@@ -16,6 +16,12 @@ use crate::num::parse_number;
 use crate::theme::Theme;
 use crate::time::{Per, Zone};
 use crate::versus;
+
+#[path = "explore/mod.rs"]
+mod explore;
+mod forms;
+mod models;
+mod order;
 
 pub struct Input<'a> {
     pub reader: &'a mut (dyn Read + Send),
@@ -29,63 +35,70 @@ pub struct Output<'a> {
 
 const KINDS: [&str; 6] = ["line", "bar", "hist", "scatter", "heat", "spark"];
 
-const FLAGS: [&str; 59] = [
+const FLAGS: [&str; 70] = [
     "--due", "--lead", "--better", "--cumulative",
     "--from", "--to", "--sum", "--mean", "--target", "--share", "--as-is", "--bars", "--levels", "--where", "--per",
     "-x", "-y", "-z", "--by", "--facet", "--free", "-w", "--width", "--height", "--title", "--unit", "--log",
-    "--linear", "--gap", "--no-gap", "--tz", "--theme", "--color", "--format", "--ascii", "--stats", "--bins", "--sort", "--top", "-h",
-    "--help", "--version", "--fine", "--", "--last", "--follow", "--every", "--no-summary", "--mark", "--vs", "--overlay", "--style", "--raw",
-    "--even", "--logx", "--logy", "--label", "--index", "--since",
+    "--linear", "--gap", "--no-gap", "--tz", "--theme", "--color", "--format", "--ascii", "--stats", "--stats-only", "--bins", "--sort", "--top", "-h",
+    "--help", "--version", "--fine", "--", "--last", "--follow", "--every", "--no-summary", "--mark", "--vs", "--overlay", "--style", "--raw", "--auto", "--time",
+    "--score", "--pred", "--positive",
+    "--even", "--logx", "--logy", "--label", "--index", "--since", "--turn", "--na", "--order", "--ci", "--out",
 ];
 
 const HELP: &str = "\
 trend: draw a chart from a data file as terminal text
 
-usage: trend [KIND] [FILE] [options]
-  KIND   line, bar, hist, scatter, heat, spark, change (before and after),
-         range (the spread), timeline (what ran when), checks (pass or fail)
-  FILE   CSV, TSV, JSON, JSON lines or a log; '-' or nothing reads stdin
+usage: trend [explore] [KIND] [FILE] [options]     explore: full screen, by keys
+  KIND   line, bar, hist, scatter, heat, spark, change (before, after), range,
+         timeline, checks; violin, ridge, box, swarm, ecdf, calendar, corr,
+         density, candle, waterfall, bump, flow, treemap, contour, cluster,
+         network, map, surface, fit, qq, overview, pairs, survival (-y 0 or 1),
+         roc, pr, calibration, confusion, residuals, loss
+  FILE   CSV, TSV, Parquet, JSON, JSON lines or log; '-' or nothing reads stdin
 
+  --out PATH        also save this chart to a new .svg or .png file
   -x COL            x column
   -y COL[,COL...]   y columns; A/B (or * + -); bar: COL=VALUE, percent of rows
-  -z COL            heat: the value column
-  --by COL          one series per value (--per: counts); hist: one each
-  --facet COL       line: one small panel per value of COL, shared scales
+  -z COL            heat: value (none: rows); surface: height, --turn DEGREES
+  --by COL          a series per value (--per: counts); bar with -x: per pair
+  --facet COL       line: a panel per value of COL (with --by: 4 at most)
   --free            with --facet: each panel on its own scale
-  --overlay, --raw  one plot for --by series or groups; no period means
+  --auto, --raw     line: trend picks: means of periods where rows jump, marks,
+                    panels past 4 series; or every row, also a million of them
   --top N           lines (8), hists (8), panels/sparks (12), bars (40)
-  --sort, --as-is   bar: largest first, whatever the names; or the file's order
-  --share, --sum, --mean  bar: percent of total; bar, heat: total or mean
+  --sort, --as-is, --order A,B   groups by size; as in the file; A, B first
+  --share, --sum, --mean  bar: % of total; bar, heat: total, mean (default)
+  --ci              bar --mean, line: the 95% interval of each mean
   --lead highest|lowest, --better higher|lower   the end asked, the way good
   --bars, --levels  bar: from zero, not dots on a close axis; change: two levels
-  --target COL|N    bar: a tick; hist: a limit; line: a level, and when reached
+  --target COL|N|x  bar: a tick; hist: a limit; line, scatter: a level, or y = x
   --due DATE        line, with --target: the date to reach it by
   --bins N, --per P hist: N bins (--even); bar: day|week|month|quarter|year|
                     decade|weekday|hour: rows, or -y's mean or --sum of each
   -w, --width N     40 to 200 columns (default: terminal, else 80); --height N
   --title T         --unit U          -h, --help   --version
   --log, --linear   log scale, or never; --logx, --logy, --label: scatter
+  --score COL --label COL  roc, pr, calibration; --positive VAL (default 1)
+  --pred COL --label COL   confusion, residuals; loss: -x STEP -y TRAIN,VALID
   --gap, --no-gap   line: a close race as distances behind the leader, or not
   --index, --since X, --cumulative   line: % change since start or X; a total
-  --style S         line: area, stroke or block (default: an area from zero,
-                    else lines of dots; plain text: strokes)
+  --style S         line: area, stroke, block (default: a joined line)
   --fine   braille dots: twice the vertical detail, fainter in some fonts
+  --time COL        numbers or text of COL are times
   --tz Z            utc, local, +HH:MM, Area/City (default: a file's one offset)
   --theme T         ember (dark), ink (quiet dark) or paper (light)
-  --color WHEN      auto, always or never; --format text, ansi or runs
-  --stats           exact numbers under the chart: first, last, change,
-                    extremes, mean, gaps, bands (scatter), totals (bar)
-  --last N          only the last N rows (by time or number x)
-  --from X, --to X  only x in this range: 2.5, 1950, 1950-03-01
-  --where COL=VAL   only rows where COL is VAL; COL!=VAL: is not (may repeat)
+  --color WHEN      auto, always or never; --format text, ansi, runs, live
+  --stats           exact numbers under the chart: change, extremes, totals...
+  --stats-only      for analysis: those, no chart. To show one, use neither
+  --last N, --from X, --to X  the last rows, x in a range; --na -999: missing
+  --where COL=VAL   rows where COL is VAL (twice: either); also != >= <= > <
   --follow          redraw as the input grows (terminal); --every SECS (2)
-  --mark SPEC       line: X, X=LABEL, max, min, last, jump; bars: DATE=LABEL
+  --mark SPEC       line: X, X=LABEL, max, min, last, jump, auto; bar DATE=LABEL
   --vs FILE2        line, bar: FILE as now against FILE2 as before
   --no-summary      no sentence under the subtitle; --ascii: plain characters
 spark with one series and no more points than cells prints a single row
 
 examples:
-  trend sales.csv
   trend sales.csv -x date -y revenue,cost --title 'Money in and out'
   trend requests.jsonl --by service -y latency_ms --log
   cat temps.tsv | trend --tz America/Chicago --height 24
@@ -105,13 +118,17 @@ enum Format {
     Text,
     Ansi,
     Runs,
+    /// What lies under the cells of the chart as `Runs`, for a chat to read out.
+    Live,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Args {
+    exploring: bool,
     cumulative: bool,
     kind: Option<String>,
     file: Option<String>,
+    out: Option<String>,
     x: Option<String>,
     y: Vec<String>,
     z: Option<String>,
@@ -120,6 +137,7 @@ struct Args {
     free: bool,
     width: Option<usize>,
     height: Option<usize>,
+    turn: Option<f64>,
     title: Option<String>,
     unit: Option<String>,
     /// What a `--unit` that begins with `%` says after the sign.
@@ -131,6 +149,7 @@ struct Args {
     bars: bool,
     levels: bool,
     label: Option<String>,
+    positive_label: Option<String>,
     linear: bool,
     gap: bool,
     no_gap: bool,
@@ -141,6 +160,7 @@ struct Args {
     color: Option<bool>,
     format: Option<Format>,
     stats: bool,
+    stats_only: bool,
     top: Option<usize>,
     bins: Option<usize>,
     per: Option<Per>,
@@ -151,6 +171,8 @@ struct Args {
     to: Option<String>,
     sort: bool,
     as_is: bool,
+    /// `--order A,B`: groups that go first.
+    order: Option<String>,
     share: bool,
     target: Option<String>,
     due: Option<String>,
@@ -162,12 +184,23 @@ struct Args {
     version: bool,
     last: Option<usize>,
     wheres: Vec<String>,
+    /// The codes for a missing value (`--na`).
+    na: Vec<String>,
     follow: bool,
     no_summary: bool,
     mark: Vec<String>,
     vs: Option<String>,
     overlay: bool,
     raw: bool,
+    /// `--auto`: trend picks how a line is drawn: the means of periods where
+    /// its rows jump, marks, columns for a few points, panels past four series.
+    auto: bool,
+    /// `--mark auto`: marks the chart picks.
+    own_marks: bool,
+    /// `--time COL`: a column read as times.
+    time: Option<String>,
+    /// `--ci`: the 95% interval of each mean.
+    ci: bool,
     ascii: bool,
     every: Option<std::time::Duration>,
     /// Hidden, for tests: stop following after this many rounds.
@@ -267,6 +300,7 @@ fn parse_args(args: &[String]) -> Result<Args> {
             "--fine" => Some(&mut out.fine),
             "--free" => Some(&mut out.free),
             "--stats" => Some(&mut out.stats),
+            "--stats-only" => Some(&mut out.stats_only),
             "-h" | "--help" => Some(&mut out.help),
             "--version" => Some(&mut out.version),
             "--sort" => Some(&mut out.sort),
@@ -278,6 +312,8 @@ fn parse_args(args: &[String]) -> Result<Args> {
             "--no-summary" => Some(&mut out.no_summary),
             "--overlay" => Some(&mut out.overlay),
             "--raw" => Some(&mut out.raw),
+            "--auto" => Some(&mut out.auto),
+            "--ci" => Some(&mut out.ci),
             "--ascii" => Some(&mut out.ascii),
             "--cumulative" => Some(&mut out.cumulative),
             _ => {
@@ -301,11 +337,15 @@ fn parse_args(args: &[String]) -> Result<Args> {
                         .hint(format!("use {flag} {choices}"))
                 };
                 match flag {
-                    "-x" => out.x = Some(value),
+                    "--out" => out.out = Some(value),
+                    "-x" | "--score" | "--pred" => out.x = Some(value),
+                    "--positive" => out.positive_label = Some(value),
                     "-y" => out.y.push(value),
                     "-z" => out.z = Some(value),
                     "--by" => out.by = Some(value),
                     "--facet" => out.facet = Some(value),
+                    "--time" => out.time = Some(value),
+                    "--mark" if value == "auto" => out.own_marks = true,
                     "-w" | "--width" => out.width = Some(number(flag, &value)?),
                     "--height" => out.height = Some(positive(flag, &value)?),
                     "--title" => out.title = Some(value),
@@ -318,6 +358,9 @@ fn parse_args(args: &[String]) -> Result<Args> {
                         _ => out.unit = Some(value),
                     },
                     "--tz" => out.tz = Some(value),
+                    "--turn" => out.turn = Some(value.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| {
+                        Error::new(format!("--turn {value}: not a number of degrees")).hint("--turn 120 shows a surface from another side")
+                    })?),
                     "--top" => out.top = Some(positive(flag, &value)?),
                     "--bins" => out.bins = Some(positive(flag, &value)?),
                     "--per" if value == "weekday" => out.cycle = Some(Cycle::Weekday),
@@ -350,11 +393,13 @@ fn parse_args(args: &[String]) -> Result<Args> {
                             out.mark.push(one);
                         }
                     }
+                    "--na" => out.na.push(value),
                     "--vs" => out.vs = Some(value),
                     "--from" => out.from = Some(value),
                     "--to" => out.to = Some(value),
                     "--where" => {
-                        if pick::split(&value).is_none_or(|w| w.0.is_empty()) {
+                        let bound = pick::split_bound(&value).is_some_and(|b| !b.0.is_empty());
+                        if !bound && pick::split(&value).is_none_or(|w| w.0.is_empty()) {
                             return Err(Error::new(format!("--where {value}: no column and value"))
                                 .hint("for example: --where status=passed, or --where status!=failed"));
                         }
@@ -362,6 +407,7 @@ fn parse_args(args: &[String]) -> Result<Args> {
                     }
                     "--target" => out.target = Some(value),
                     "--due" => out.due = Some(value),
+                    "--order" => out.order = Some(value),
                     "--label" => out.label = Some(value),
                     "--since" => out.since = Some(value),
                     "--lead" => {
@@ -417,6 +463,7 @@ fn parse_args(args: &[String]) -> Result<Args> {
                             "text" => Format::Text,
                             "ansi" => Format::Ansi,
                             "runs" => Format::Runs,
+                            "live" => Format::Live,
                             _ => return Err(choice("text|ansi|runs")),
                         });
                     }
@@ -436,11 +483,25 @@ fn parse_args(args: &[String]) -> Result<Args> {
         return Err(Error::new("--every works with --follow only")
             .hint("add --follow, or drop --every"));
     }
-    if out.follow && out.format == Some(Format::Runs) {
+    if out.out.is_some() && (out.follow || out.ascii || out.format == Some(Format::Live)) {
+        return Err(Error::new("--out saves one chart; drop --follow, --ascii or --format live"));
+    }
+    if out.follow && matches!(out.format, Some(Format::Runs | Format::Live)) {
         return Err(Error::new("--follow draws text, not runs")
             .hint("drop --format runs, or drop --follow"));
     }
-    if out.ascii && matches!(out.format, Some(Format::Ansi) | Some(Format::Runs)) {
+    if out.stats_only {
+        if out.follow {
+            return Err(Error::new("--stats-only prints once, so it cannot --follow")
+                .hint("drop --follow, or drop --stats-only"));
+        }
+        if matches!(out.format, Some(Format::Runs | Format::Live)) {
+            return Err(Error::new("--stats-only prints text, not runs or live")
+                .hint("drop --format; --format runs --stats carries the numbers beside the chart"));
+        }
+        out.stats = true;
+    }
+    if out.ascii && matches!(out.format, Some(Format::Ansi | Format::Runs | Format::Live)) {
         return Err(Error::new("--ascii works with text output only")
             .hint("drop --format"));
     }
@@ -455,23 +516,26 @@ fn parse_args(args: &[String]) -> Result<Args> {
             "histogram" | "distribution" => "hist",
             _ => word,
         };
-        if KINDS.contains(&word) || more::KINDS.contains(&word) {
+        if KINDS.contains(&word) || more::KINDS.contains(&word) || chart::forms::KINDS.contains(&word)
+            || chart::models::KINDS.contains(&word) {
             out.kind = Some(word.to_string());
             first = positionals.next();
         }
     }
     out.file = first.map(str::to_string);
     let extra = positionals.next();
+    let kinds = || KINDS.into_iter().chain(more::KINDS).chain(chart::forms::KINDS).chain(chart::models::KINDS);
+    let kinds_hint = || format!("kinds: {}", kinds().collect::<Vec<_>>().join(", "));
     if let Some(word) = out.file.as_deref().filter(|_| out.kind.is_none()) {
         let bare = !word.contains('.') && !word.contains('/') && word != "-";
-        let near = nearest(word, KINDS.into_iter().chain(more::KINDS)).filter(|(_, d)| *d <= if word.len() < 5 { 1 } else { 2 });
+        let near = nearest(word, kinds()).filter(|(_, d)| *d <= if word.len() < 5 { 1 } else { 2 });
         // Chart names that have no kind of their own are always reported as such.
         let shares = matches!(word, "pie" | "donut" | "doughnut");
         // With another positional that looks like a kind typo plus a file, keep the
         // older "unknown chart kind" message, which names both arguments.
         if bare && !std::path::Path::new(word).exists() && (shares || !(extra.is_some() && near.is_some())) {
             let mut e = Error::new(format!("no chart kind or file called '{word}'"));
-            e = e.hint(format!("kinds: {}, {}", KINDS.join(", "), more::KINDS.join(", ")));
+            e = e.hint(kinds_hint());
             if shares {
                 e = e.hint("for shares of a whole: trend bar --share");
             }
@@ -485,12 +549,12 @@ fn parse_args(args: &[String]) -> Result<Args> {
         let word = out.file.as_deref().unwrap_or_default();
         if out.kind.is_none() && !std::path::Path::new(word).exists() {
             let mut e = Error::new(format!("unknown chart kind '{word}'"));
-            if let Some((k, d)) = nearest(word, KINDS.into_iter().chain(more::KINDS)) {
+            if let Some((k, d)) = nearest(word, kinds()) {
                 if d <= 2 {
                     e = e.hint(format!("did you mean trend {k} {extra}?"));
                 }
             }
-            return Err(e.hint(format!("kinds: {}, {}", KINDS.join(", "), more::KINDS.join(", "))));
+            return Err(e.hint(kinds_hint()));
         }
         return Err(Error::new(format!("unexpected argument '{extra}'"))
             .hint("usage: trend [KIND] [FILE] [options]"));
@@ -498,7 +562,7 @@ fn parse_args(args: &[String]) -> Result<Args> {
     Ok(out)
 }
 
-fn quote_arg(s: &str) -> String {
+pub(crate) fn quote_arg(s: &str) -> String {
     let needs = s.is_empty()
         || s.chars()
             .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '$' | ';' | '|' | '&' | '<' | '>' | '(' | ')'));
@@ -532,14 +596,73 @@ const UNITS: [&str; 24] = [
 /// Exact name, or the same ignoring case and surrounding spaces, or the same
 /// but for its unit. Anything else is an error: a near miss must not draw another column.
 /// Apply every `--where` to a table, in the order given.
-fn keep_wheres(table: &mut Table, wheres: &[String]) -> Result<()> {
+fn keep_wheres(table: &mut Table, args: &Args) -> Result<()> {
+    let wheres = &args.wheres;
     let total = table.row_count;
     // What is left by each column: a second condition on one speaks for both.
     let mut left: Vec<(usize, String)> = Vec::new();
+    // Two values asked of one column are either of them: no row has both.
+    let mut met: Vec<usize> = Vec::new();
     for spec in wheres {
+        let bound = pick::split_bound(spec).filter(|_| {
+            pick::split(spec).is_none_or(|s| column_index(table, s.0).is_none())
+        });
+        if let Some((name, sign, value)) = bound {
+            let column = resolve(table, "--where", name)?;
+            let zone = match &args.tz {
+                Some(name) => Zone::load(name)?,
+                None => file_zone(table, args).1,
+            };
+            let keep = between::bound(table, column, sign, value, &zone)?;
+            let kept: Vec<usize> = (0..table.row_count).filter(|&row| keep[row]).collect();
+            if kept.is_empty() {
+                let name = &table.columns[column].name;
+                let mut e = Error::new(format!("no row where {name} {sign} {value}"));
+                if let Some((a, b)) = between::ends(table, column) {
+                    e = e.hint(format!("{name} runs from {a} to {b}"));
+                }
+                return Err(e);
+            }
+            if kept.len() < table.row_count {
+                let name = table.columns[column].name.replace('_', " ");
+                pick::keep_rows(table, &kept);
+                let word = match sign {
+                    ">=" => "from",
+                    "<=" => "to",
+                    ">" => "over",
+                    _ => "under",
+                };
+                match left.iter_mut().find(|l| l.0 == column) {
+                    Some(held) => held.1 = format!("{} {word} {value}", held.1),
+                    None => left.push((column, format!("{name} {word} {value}"))),
+                }
+            }
+            continue;
+        }
         if let Some((name, value, equal)) = pick::split(spec) {
             let column = resolve(table, "--where", name)?;
-            if let Some(said) = pick::keep_where(table, column, value, equal)? {
+            if equal && met.contains(&column) {
+                continue;
+            }
+            let mut wanted = vec![value];
+            if equal {
+                met.push(column);
+                wanted = wheres
+                    .iter()
+                    .filter_map(|s| pick::split(s))
+                    .filter(|w| w.2 && resolve(table, "--where", w.0) == Ok(column))
+                    .map(|w| w.1)
+                    .collect();
+            }
+            // Where rows were left out before, what is left says why.
+            let found = pick::keep_any(table, column, &wanted, equal).map_err(|e| match left.is_empty() {
+                true => e,
+                false => {
+                    let before: Vec<&str> = left.iter().map(|l| l.1.as_str()).collect();
+                    e.hint(format!("looked for among the {} rows of {}", table.row_count, before.join(", ")))
+                }
+            })?;
+            if let Some(said) = found {
                 match left.iter_mut().find(|l| l.0 == column) {
                     Some(held) if said.starts_with("all but ") && held.1.starts_with("all but ") => {
                         held.1 = format!("{} or {}", held.1, &said["all but ".len()..]);
@@ -562,18 +685,46 @@ fn keep_wheres(table: &mut Table, wheres: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Whether the numbers of a column never fall, or never rise, down the rows.
+fn in_order(column: &Column) -> bool {
+    let of = |v: &Value| match v {
+        Value::Num(n) => Some(*n),
+        _ => None,
+    };
+    let held: Vec<f64> = column.values.iter().filter_map(of).collect();
+    held.windows(2).all(|w| w[0] <= w[1]) || held.windows(2).all(|w| w[0] >= w[1])
+}
+
 /// The column `--from` and `--to` range over: `-x`, else the first column of
 /// times, else a first column of numbers that other numbers are drawn over.
 fn range_column(table: &Table, args: &Args) -> Result<usize> {
-    if let Some(name) = &args.x {
-        return resolve(table, "-x", name);
-    }
     let time = table.columns.iter().position(|c| c.kind == Kind::Time);
+    if let Some(name) = &args.x {
+        let x = resolve(table, "-x", name)?;
+        // An axis of numbers that rows run along, such as a step, has a from
+        // and a to. A measure has not: which column was meant is not guessed.
+        let along = args.kind.as_deref() == Some("line") || (args.kind.is_none() || time.is_none()) && in_order(&table.columns[x]);
+        if table.columns[x].kind != Kind::Number || along {
+            return Ok(x);
+        }
+        let (flag, text, sign) = match (&args.from, &args.to) {
+            (Some(v), _) => ("--from", v.as_str(), ">="),
+            (_, Some(v)) => ("--to", v.as_str(), "<="),
+            _ => ("--since", "V", ">="),
+        };
+        let mut e = Error::new(format!("{flag} is for an x of times, and {name} is not one"));
+        if let Some(t) = time {
+            let t = &table.columns[t].name;
+            e = e.hint(format!("for {t}: --where {}", quote_arg(&format!("{t}{sign}{text}"))));
+        }
+        return Err(e.hint(format!("for {name}: --where {}", quote_arg(&format!("{name}{sign}{text}")))));
+    }
     let first = || {
         let column = table.columns.first()?;
         let drawn = args.y.contains(&column.name);
         let over = column.kind == Kind::Number
-            && args.kind.as_deref() != Some("hist")
+            && matches!(args.kind.as_deref(), None | Some("line"))
+            && in_order(column)
             && !drawn
             && (!args.y.is_empty() || numbers(table, &[0]).len() + 1 > 1);
         over.then_some(0)
@@ -1067,7 +1218,9 @@ fn check_numeric(table: &Table, y: usize, flag: &str) -> Result<()> {
                     )));
                 }
             }
-            Err(e.hint("leave the cell empty for a gap"))
+            let mixed = column.values.iter().any(|v| matches!(v, Value::Text(s) if parse_number(s).is_some()));
+            let e = e.hint("leave the cell empty for a gap");
+            Err(if mixed { e.hint("or name what stands for missing: --na VALUE") } else { e })
         }
     }
 }
@@ -1386,9 +1539,33 @@ fn rising(table: &Table, i: usize) -> Option<bool> {
     Some(v.windows(2).all(|w| (w[1] - w[0] - step).abs() <= step * 1e-9))
 }
 
+/// Whether the numbers of `x` go to and fro down the rows of the groups of
+/// `by`, and few rows share one: a measure, not a step that lines run along.
+fn scattered(table: &Table, x: usize, by: usize) -> bool {
+    let column = &table.columns[x];
+    if column.kind != Kind::Number || crate::data::is_period(column) {
+        return false;
+    }
+    let mut last: std::collections::HashMap<Option<String>, f64> = std::collections::HashMap::new();
+    let mut values = std::collections::HashSet::new();
+    let (mut rows, mut back) = (0, 0);
+    for (row, v) in column.values.iter().enumerate() {
+        if let Value::Num(v) = *v {
+            rows += 1;
+            values.insert(v.to_bits());
+            let before = last.insert(table.columns[by].label(row), v);
+            back += usize::from(before.is_some_and(|b| b > v));
+        }
+    }
+    back * 5 >= rows && values.len() * 8 >= rows
+}
+
 fn auto_kind(table: &Table, x: Option<usize>, ys: &[usize], by: Option<usize>) -> Result<&'static str> {
-    if by.is_some() {
-        return Ok("line");
+    if let Some(by) = by {
+        // A measure on the x axis is no way that lines run along: its rows are
+        // points, in a colour for each group.
+        let measured = x.filter(|_| ys.len() == 1).is_some_and(|x| scattered(table, x, by));
+        return Ok(if measured { "scatter" } else { "line" });
     }
     // A log is a run: its numbers over its step, its time or its line number.
     if let (Some(log_x), None) = (table.log_x, x) {
@@ -1559,17 +1736,46 @@ fn line_values(table: &Table, all: Vec<usize>) -> (Vec<usize>, Option<String>) {
 /// A table that is one column of numbers has nothing to draw them against:
 /// give it the rows, counted from 1.
 fn number_rows(table: &mut Table) {
-    if table.columns.len() != 1 || table.columns[0].kind != Kind::Number || table.columns[0].name == "row" {
+    if table.columns.len() != 1 || table.columns[0].kind != Kind::Number || table.columns[0].name == chart::line::ROW_X {
         return;
     }
+    push_rows(table);
+}
+
+/// Give the table a column of its rows, counted from 1, as the x.
+fn push_rows(table: &mut Table) {
+    table.log_x = Some(table.columns.len());
     table.columns.push(crate::data::Column {
-        name: "row".to_string(),
+        name: chart::line::ROW_X.to_string(),
         kind: Kind::Number,
         values: (1..=table.row_count).map(|n| Value::Num(n as f64)).collect(),
         unit: None,
     });
-    table.log_x = Some(1);
 }
+
+/// The rows as x: for `-x row` where no column is called that, and for a line
+/// chart of number columns none of which can be the x.
+fn row_as_x(args: &Args, table: &mut Table) {
+    let line = args.kind.as_deref() == Some("line");
+    if args.vs.is_some() || args.per.is_some() || table.columns.iter().any(|c| c.name.trim().eq_ignore_ascii_case(chart::line::ROW_X)) {
+        return;
+    }
+    let asked = args.x.as_deref().is_some_and(|x| x.trim().eq_ignore_ascii_case(chart::line::ROW_X));
+    let without = || {
+        let split = args.by.as_deref().or(args.facet.as_deref()).and_then(|n| resolve(table, "--by", n).ok());
+        let ys = number_columns(args, table);
+        let one = if split.is_some() { ys.into_iter().take(1).collect() } else { ys };
+        let skip: Vec<usize> = split.into_iter().collect();
+        !numbers(table, &skip).is_empty()
+            && line_columns(table, None, one, split).is_err_and(|e| e.message == NO_X)
+    };
+    if asked && (line || args.kind.is_none()) || line && args.x.is_none() && without() {
+        push_rows(table);
+    }
+}
+
+/// What a line chart says of a table with no column to draw along.
+const NO_X: &str = "cannot tell which column is x";
 
 fn line_columns(
     table: &Table,
@@ -1618,7 +1824,7 @@ fn line_columns(
             (ordinal || (column.kind == Kind::Number && monotonic && spare)).then_some(first)
         })
         .ok_or_else(|| {
-            Error::new("cannot tell which column is x")
+            Error::new(NO_X)
                 .hint(column_list(table))
                 .hint("pass it with -x COL")
         })?;
@@ -1851,14 +2057,70 @@ fn folded(
     }
 }
 
-/// The most `--by` series drawn on one plot unasked.
+/// The columns whose largest value is under a thousandth of the largest of all.
+fn far_smaller(table: &Table, ys: &[usize]) -> Vec<usize> {
+    let most = |y: usize| {
+        table.columns[y].values.iter().fold(0.0f64, |most, v| match v {
+            Value::Num(v) if v.is_finite() => most.max(v.abs()),
+            _ => most,
+        })
+    };
+    let largest = ys.iter().map(|&y| most(y)).fold(0.0, f64::max);
+    ys.iter().copied().filter(|&y| most(y) > 0.0 && most(y) * 1000.0 <= largest).collect()
+}
+
+/// Whether no flag says how the rows of a line are put together.
+fn draws_rows(args: &Args) -> bool {
+    !(args.raw || args.auto || args.per.is_some() || args.sum || args.cumulative || args.cycle.is_some()
+        || args.vs.is_some() || args.since.is_some() || args.index || args.ci || args.z.is_some())
+}
+
+/// Rows of one series for each column of the plot, from which they are a smear.
+const SMEAR: usize = 50;
+
+/// The finest period whose means fit the plot, where a series has far more
+/// rows than it has columns.
+fn crowded_period(table: &Table, time: usize, by: Option<usize>, width: usize) -> Option<crate::time::Per> {
+    let series = by.map_or(1, |by| series_of(table, by)).max(1);
+    if table.row_count / series < SMEAR * width {
+        return None;
+    }
+    let times = table.columns[time].values.iter().filter_map(|v| match v {
+        Value::Time { ms, .. } => Some(*ms),
+        _ => None,
+    });
+    let (min, max) = times.fold((i64::MAX, i64::MIN), |(a, b), t| (a.min(t), b.max(t)));
+    let periods = |per: &crate::time::Per| per.index(max) - per.index(min) + 1;
+    crate::time::Per::ALL.into_iter().find(|p| periods(p) <= 4 * width as i64).filter(|p| periods(p) >= 12)
+}
+
+/// Whether the median of one group is ten times another's, of a table of
+/// period, group and value.
+fn tenfold(table: &Table) -> bool {
+    let [_, group, value] = &table.columns[..] else { return false };
+    let mut held: std::collections::HashMap<String, Vec<f64>> = std::collections::HashMap::new();
+    for (row, v) in value.values.iter().enumerate() {
+        if let (Some(name), Value::Num(v)) = (group.label(row), v) {
+            held.entry(name).or_default().push(*v);
+        }
+    }
+    let middle = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        (v[0] > 0.0).then(|| chart::hist::percentile(&v, 0.5))
+    };
+    let Some(medians) = held.into_values().map(middle).collect::<Option<Vec<f64>>>() else { return false };
+    let (low, high) = crate::stats::range(medians.iter().copied());
+    medians.len() > 1 && high >= 10.0 * low
+}
+
+/// The most `--by` series that `--auto` draws on one plot.
 const ONE_PLOT: usize = 4;
 
 /// How many series `--by` this column makes.
 fn series_of(table: &Table, by: usize) -> usize {
     let column = &table.columns[by];
     (0..table.row_count)
-        .map(|row| column.label(row).unwrap_or_else(|| "(none)".to_string()))
+        .map(|row| chart::group::GroupLabel::of(column, row))
         .collect::<std::collections::HashSet<_>>()
         .len()
 }
@@ -1896,7 +2158,8 @@ fn versus_frame(
             .hint("trend line now.csv --vs before.csv"));
     }
     let mut before = load::read(Some(file), &mut std::io::empty())?;
-    keep_wheres(&mut before, &args.wheres).map_err(|e| e.hint(format!("in {file}")))?;
+    clean(args, &mut before);
+    keep_wheres(&mut before, args).map_err(|e| e.hint(format!("in {file}")))?;
     keep_range(&mut before, args, &options.zone).map_err(|e| e.hint(format!("in {file}")))?;
     if let Some(n) = args.last {
         let x = args.x.as_deref().and_then(|n| resolve(&before, "-x", n).ok());
@@ -2006,10 +2269,13 @@ fn short_series(
     spec: &chart::line::LineSpec,
     options: &Options,
 ) -> Result<Frame> {
-    let plain = !(args.style.is_some() || args.index || args.since.is_some() || args.no_gap)
+    // A line that was named is a line, however few its points.
+    let named = args.kind.as_deref() == Some("line") && !args.auto;
+    let plain = !(named || args.style.is_some() || args.index || args.since.is_some() || args.no_gap)
         && !(args.log || args.fine || args.follow || args.overlay || args.raw || args.cumulative)
         && args.target.is_none()
         && !options.pooled
+        && options.bands.is_empty()
         && options.rows.is_none()
         && !options.versus
         && !options.live;
@@ -2031,6 +2297,8 @@ fn line_only(args: &Args) -> bool {
         || args.log
         || args.overlay
         || args.raw
+        || args.auto
+        || args.own_marks
         || !args.mark.is_empty()
         || args.style == Some(Style::Stroke)
 }
@@ -2038,7 +2306,7 @@ fn line_only(args: &Args) -> bool {
 /// Whether no flag was given that asks for a line.
 fn is_plain(args: &Args) -> bool {
     !(args.index || args.since.is_some())
-        && !(args.log || args.logx || args.logy || args.linear || args.fine || args.follow || args.overlay || args.raw || args.style.is_some())
+        && !(args.log || args.logx || args.logy || args.linear || args.fine || args.follow || args.overlay || args.raw || args.auto || args.own_marks || args.style.is_some())
         && args.mark.is_empty()
         && args.vs.is_none()
 }
@@ -2055,22 +2323,164 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             .hint("trend data.csv")
             .hint("cat data.csv | trend"));
     }
+    let image = args.out.as_deref().map(|name| {
+        let path = std::path::Path::new(name);
+        crate::export::Image::for_path(path).map(|image| (image, path))
+    }).transpose()?;
     let mut table = load::read(args.file.as_deref(), input.reader)?;
-    if args.kind.as_deref() == Some("line") && args.x.is_none() {
-        number_rows(&mut table);
+    if args.format == Some(Format::Live) {
+        return explore::live(args, &table);
     }
-    keep_wheres(&mut table, &args.wheres)?;
-    one_moment(&mut table, args)?;
-    refuse_unread_dates(&table, args)?;
+    if let Some(name) = &args.time {
+        let column = resolve(&table, "--time", name)?;
+        crate::data::moments::read_as_time(&mut table, column)?;
+    }
+    clean(args, &mut table);
+    let zones = narrow(args, &mut table)?;
+    let drawn = draw_table(args, table, zones, stdout_is_terminal)?;
+    if let Some((image, path)) = image {
+        image.save(&drawn.frame, path)?;
+    }
+    Ok(print(args, &drawn))
+}
+
+/// The columns the flags name for numbers: `-y` and `-z`, and `-x` where the
+/// kind measures along it. Names of a kind's rows or groups are none.
+fn number_columns(args: &Args, table: &Table) -> Vec<usize> {
+    let kind = args.kind.as_deref();
+    let along = matches!(kind, None | Some("line" | "scatter" | "density" | "contour" | "fit" | "map" | "surface"));
+    let names = matches!(kind, Some("heat" | "timeline" | "checks" | "flow" | "network"));
+    let mut found: Vec<usize> = Vec::new();
+    found.extend(args.x.iter().filter(|_| along).filter_map(|n| resolve(table, "-x", n).ok()));
+    for text in args.y.iter().filter(|_| !names) {
+        if let Some(whole) = column_index(table, text) {
+            found.push(whole);
+            continue;
+        }
+        for name in text.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            match (resolve(table, "-y", name), computation(table, name)) {
+                (Ok(i), _) => found.push(i),
+                (_, Some(c)) => found.extend([c.left, c.right].iter().filter_map(|t| match t {
+                    derive::Term::Column(i) => Some(*i),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+    }
+    found.extend(args.z.iter().filter_map(|n| resolve(table, "-z", n).ok()));
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|i| seen.insert(*i));
+    found
+}
+
+/// Before any row is chosen: empty the cells that `--na` names, and leave a few
+/// words out of a named column of numbers, with their lines in a note.
+fn clean(args: &Args, table: &mut Table) {
+    // A column that cannot be read as times is an error where a chart is drawn.
+    if let Some(Ok(i)) = args.time.as_deref().map(|name| resolve(table, "--time", name)) {
+        let _ = crate::data::moments::read_as_time(table, i);
+    }
+    dirty::name_missing(table, &args.na);
+    let named = number_columns(args, table);
+    // With no value named every column of numbers is open to be drawn: those
+    // with a few odd cells too, but for a column named to part or name rows.
+    let open = args.y.is_empty() && args.z.is_none();
+    let parts: Vec<usize> = [&args.x, &args.by, &args.facet, &args.label]
+        .into_iter()
+        .flatten()
+        .filter_map(|n| column_index(table, n))
+        .collect();
+    let others = (0..table.columns.len()).filter(|i| open && !named.contains(i) && !parts.contains(i));
+    let looked: Vec<usize> = named.iter().copied().chain(others).collect();
+    let left: Vec<_> = looked.iter().filter_map(|&i| Some((i, dirty::mostly_numbers(table, i)?))).collect();
+    for (i, bad) in &left {
+        let name = table.columns[*i].name.clone();
+        table.notes.push(dirty::left_out(bad, (open || left.len() > 1).then_some(&name)));
+    }
+    let codes: Vec<String> = named.iter().filter_map(|&i| dirty::code_note(table, i)).collect();
+    table.notes.extend(codes);
+}
+
+/// The zone of the chart: the time column it speaks of, the zone, its name.
+type Zones = (Option<usize>, Zone, Option<String>);
+
+/// The rows the chart is asked for: every flag that leaves some out.
+fn narrow(args: &Args, table: &mut Table) -> Result<Zones> {
+    if args.kind.as_deref() == Some("line") && args.x.is_none() {
+        number_rows(table);
+    }
+    row_as_x(args, table);
+    keep_wheres(table, args)?;
+    one_moment(table, args)?;
+    refuse_unread_dates(table, args)?;
     let (clock, zone, zone_name) = match &args.tz {
         Some(name) => (None, Zone::load(name)?, None),
-        None => file_zone(&table, args),
+        None => file_zone(table, args),
     };
-    keep_range(&mut table, args, &zone)?;
+    keep_range(table, args, &zone)?;
     if let Some(n) = args.last {
-        let x = args.x.as_deref().map(|n| resolve(&table, "-x", n));
+        let x = args.x.as_deref().map(|n| resolve(table, "-x", n));
         let x = x.transpose()?;
-        last::keep_last(&mut table, n, x);
+        last::keep_last(table, n, x);
+    }
+    Ok((clock, zone, zone_name))
+}
+
+/// A chart, and what of the table it was drawn from.
+struct Drawn {
+    frame: Frame,
+    format: Format,
+    kind: String,
+    x: Option<usize>,
+    ys: Vec<usize>,
+    by: Option<usize>,
+    /// The columns above are those of the table given, not of counts or of a
+    /// second file.
+    own: bool,
+}
+
+fn print(args: &Args, drawn: &Drawn) -> String {
+    let frame = &drawn.frame;
+    let mut out = match drawn.format {
+        _ if args.stats_only => String::new(),
+        Format::Text => frame.to_plain(),
+        Format::Ansi => frame.to_ansi(),
+        Format::Runs | Format::Live => return frame.to_runs_json(),
+    };
+    if !frame.meta.stats.is_empty() {
+        // The blank line that parts them from a chart.
+        if !args.stats_only {
+            out.push('\n');
+        }
+        for line in &frame.meta.stats {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if args.ascii { crate::frame::ascii(&out) } else { out }
+}
+
+/// Draw rows that [`narrow`] left, and see that what is drawn can be read.
+fn draw_table(args: &Args, table: Table, zones: Zones, stdout_is_terminal: bool) -> Result<Drawn> {
+    let mut drawn = drawn_table(args, table, zones, stdout_is_terminal)?;
+    chart::eye::readable(&mut drawn.frame);
+    Ok(drawn)
+}
+
+fn drawn_table(args: &Args, mut table: Table, zones: Zones, stdout_is_terminal: bool) -> Result<Drawn> {
+    let (clock, zone, zone_name) = zones;
+    if let Some(kind) = args.kind.as_deref().filter(|k| chart::models::KINDS.contains(k)) {
+        return models::draw(args, kind, &table, stdout_is_terminal);
+    }
+    if args.positive_label.is_some() {
+        return Err(Error::new("--positive works with roc, pr and calibration"));
+    }
+    if let Some(kind) = args.kind.as_deref().filter(|k| chart::forms::KINDS.contains(k)) {
+        return forms::draw(args, kind, &table, (zone, zone_name), stdout_is_terminal);
+    }
+    if args.turn.is_some() {
+        return Err(Error::new("--turn works with surface only").hint("drop --turn"));
     }
     let mut x = args
         .x
@@ -2115,7 +2525,9 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     // Rows of several groups at the same times are a line each, named or not.
     let split = by.is_none().then(|| {
         let line = matches!(args.kind.as_deref(), None | Some("line")) && facet.is_none();
-        let open = line && args.vs.is_none() && args.z.is_none() && table.log_x.is_none();
+        // With both columns named the chart is what was asked: no split.
+        let named = x.is_some() && !ys.is_empty() && !args.auto;
+        let open = line && !named && args.vs.is_none() && args.z.is_none() && table.log_x.is_none();
         open.then(|| more::groups(&table, x, &ys)).flatten()
     });
     let by = match split.flatten() {
@@ -2125,6 +2537,8 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         }
         None => by,
     };
+    // No one chart fits a file passed alone: a look at all of it.
+    let overview = |e: Error| if forms::alone(args) { Ok("overview") } else { Err(e) };
     let kind = match args.kind.as_deref() {
         Some(kind) => kind,
         // --log alone is also a distribution's.
@@ -2146,45 +2560,109 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
                     (x, ys) = (Some(name), vec![value]);
                     "bar"
                 }
-                None => auto_kind(&table, x, &ys, by)?,
+                None => auto_kind(&table, x, &ys, by).or_else(overview)?,
             }
         }
-        None => auto_kind(&table, x, &ys, by)?,
+        None => auto_kind(&table, x, &ys, by).or_else(overview)?,
     };
-    if args.target.is_some() && !matches!(kind, "line" | "bar" | "hist") {
-        return Err(Error::new("--target works with line, bar and hist charts only")
-            .hint("drop --target, or use trend line, trend bar or trend hist"));
+    if kind == "overview" {
+        table.notes.extend(near_number_hint(&table));
+        return forms::draw(args, kind, &table, (zone, zone_name), stdout_is_terminal);
+    }
+    if args.target.is_some() && !matches!(kind, "line" | "bar" | "hist" | "scatter") {
+        return Err(Error::new("--target works with line, bar, hist and scatter charts only")
+            .hint("drop --target, or use trend line, trend bar, trend hist or trend scatter"));
     }
     // Rows of events by group and period become their counts (or totals), and
     // those are drawn as lines.
-    let counted_by = match (args.per, by) {
-        (Some(per), Some(by))
-            if matches!(kind, "line" | "bar")
-                && args.vs.is_none()
-                && args.facet.is_none()
-                && args.z.is_none()
-                && !args.mean
-                && ys.len() == usize::from(args.sum) =>
-        {
-            x.or_else(|| {
-                (0..table.columns.len()).find(|&i| table.columns[i].kind == Kind::Time && i != by)
-            })
-            .filter(|&time| time != by && table.columns[time].kind == Kind::Time)
-            .map(|time| crate::periodrows::by_period(&table, time, by, ys.first().copied(), per, &zone))
+    let asked_line = args.kind.as_deref() == Some("line") && args.vs.is_none() && facet.is_none() && args.z.is_none();
+    if asked_line && args.cycle.is_some() {
+        return Err(Error::new("a line does not fold rows onto weekdays or hours")
+            .hint("use trend bar FILE -x DATE --per weekday (or hour), or trend heat"));
+    }
+    // The grouped counts and totals that lines and bars by period always drew.
+    let tallies = matches!(kind, "line" | "bar")
+        && by.is_some()
+        && args.vs.is_none()
+        && args.facet.is_none()
+        && args.z.is_none()
+        && !args.mean
+        && ys.len() == usize::from(args.sum);
+    let time = x
+        .or_else(|| (0..table.columns.len()).find(|&i| table.columns[i].kind == Kind::Time && Some(i) != by))
+        .filter(|&time| Some(time) != by && table.columns[time].kind == Kind::Time);
+    // Far more rows than the plot has room for: the mean of each period that
+    // fits, and the chart says so. --raw draws the rows.
+    let too_many = asked_line || kind == "line" && args.kind.is_none();
+    let crowded = match (time, &ys[..]) {
+        (Some(time), &[_]) if too_many && !tallies && facet.is_none() && draws_rows(args) => {
+            crowded_period(&table, time, by, width(args, stdout_is_terminal))
         }
         _ => None,
     };
-    let counted_by = counted_by.transpose()?;
+    let counted_by = match (args.per.or(crowded), time) {
+        (Some(per), Some(time)) if tallies || asked_line || crowded.is_some() => {
+            use crate::periodrows::Measure;
+            if ys.len() > 1 {
+                return Err(Error::new(format!("--per draws one y column, got {}", ys.len()))
+                    .hint(format!("pass one: -y {}", quote_arg(&table.columns[ys[0]].name))));
+            }
+            if args.sum && args.mean {
+                return Err(Error::new("--sum and --mean cannot be used together").hint("drop one"));
+            }
+            let y = ys.first().copied();
+            if y.is_none() && (args.sum || args.mean) {
+                return Err(Error::new("--sum and --mean need -y: without it rows are counted")
+                    .hint("add -y COL, or drop the flag"));
+            }
+            let measure = match y {
+                None => Measure::Count,
+                Some(y) if args.sum => {
+                    let column = &table.columns[y];
+                    if chart::bar::is_ratio(&column.name) || chart::bar::is_yes_no(&table, column) {
+                        return Err(Error::new("a ratio cannot be added up").hint("drop --sum for its mean"));
+                    }
+                    Measure::Sum
+                }
+                Some(_) => Measure::Mean,
+            };
+            if args.cumulative && measure == Measure::Mean {
+                return Err(Error::new("--cumulative does not add up means")
+                    .hint("add --sum, or drop --cumulative"));
+            }
+            let counts = crate::periodrows::by_period(&table, time, by, y, measure, per, &zone)?;
+            Some((counts, measure))
+        }
+        _ => None,
+    };
+    let counted_by = counted_by.map(|(mut counts, measure)| {
+        if let (Some(_), Some(note)) = (crowded, counts.notes.last_mut()) {
+            *note += &format!(": {} rows are too many to draw; --raw draws them", crate::num::group_thousands(&table.row_count.to_string()));
+        }
+        (counts, measure)
+    });
+    // Groups ten times apart are flat lines on a plain axis.
+    let tenfold = crowded.is_some() && !args.linear && counted_by.as_ref().is_some_and(|c| tenfold(&c.0));
     let by_counted = counted_by.is_some();
+    let period_means = counted_by.as_ref().is_some_and(|c| c.1 == crate::periodrows::Measure::Mean);
+    // New with an asked line: a period with no value stays a gap, undrawn over.
+    let measured = by_counted && !tallies;
     let mut kind = if by_counted { "line" } else { kind };
     if args.sort && kind != "bar" {
         return Err(Error::new("--sort works with bar charts only").hint("drop --sort, or use trend bar"));
     }
-    if args.as_is && kind != "bar" {
-        return Err(Error::new("--as-is works with bar charts only").hint("drop --as-is, or use trend bar"));
+    // Heat only when named: callers add --as-is to a kind left to be chosen,
+    // and drop it when refused.
+    if args.as_is && !order::KINDS.contains(&kind) && args.kind.as_deref() != Some("heat") {
+        return Err(Error::new("--as-is works with bars, heat and values per group (hist, box, violin, ridge, swarm, ecdf) only")
+            .hint("drop --as-is, or use trend bar or trend heat"));
     }
-    if args.raw && kind != "line" {
-        return Err(Error::new("--raw works with line charts only").hint("drop --raw, or use trend line"));
+    if args.raw && !matches!(kind, "line" | "scatter") {
+        return Err(Error::new("--raw works with line and scatter charts only").hint("drop --raw, or use trend line"));
+    }
+    if (args.auto && args.kind.is_some() || args.own_marks) && kind != "line" {
+        let flag = if args.auto { "--auto" } else { "--mark auto" };
+        return Err(Error::new(format!("{flag} works with line charts only")).hint(format!("drop {flag}, or use trend line")));
     }
     if args.no_gap && kind != "line" {
         return Err(Error::new("--no-gap works with line charts only").hint("drop --no-gap, or use trend line"));
@@ -2193,11 +2671,14 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         return Err(Error::new("--fine works with line and scatter charts only")
             .hint("drop --fine, or use trend line or trend scatter"));
     }
-    if let Some(counts) = counted_by {
-        table = counts;
-        (x, ys) = (Some(0), vec![2]);
-    }
-    let by = if by_counted { Some(1) } else { by };
+    let by = match counted_by {
+        Some((counts, _)) => {
+            table = counts;
+            (x, ys) = (Some(0), vec![table.columns.len() - 1]);
+            by.map(|_| 1)
+        }
+        None => by,
+    };
     if args.gap && args.no_gap {
         return Err(Error::new("--gap and --no-gap cannot be used together").hint("drop one"));
     }
@@ -2229,6 +2710,8 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             "bar" | "change" | "range" | "timeline" | "checks" if x.is_none() || x == facet => {
                 by = facet.take();
             }
+            // A bar for each pair says what a panel each would.
+            "bar" if args.per.is_none() && args.cycle.is_none() => by = facet.take(),
             _ => {}
         }
     }
@@ -2244,9 +2727,27 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     if kind == "heat" && ys.is_empty() {
         ys.extend(by.take());
     }
+    let listed = order::listed(args, &table, kind, (x, &ys, z), [by, facet])?;
+    // Names split by another column: a bar for each pair.
+    let grouped = kind == "bar" && by.is_some() && x.is_some() && args.per.is_none() && args.cycle.is_none();
+    if grouped {
+        let not_yet = [
+            ("--share", args.share),
+            ("--target", args.target.is_some()),
+            ("--vs", args.vs.is_some()),
+            ("--sort", args.sort),
+            ("--top", args.top.is_some()),
+            ("--bars", args.bars),
+            ("several -y columns", ys.len() > 1),
+        ];
+        if let Some((flag, _)) = not_yet.iter().find(|f| f.1) {
+            return Err(Error::new(format!("{flag} does not work with bar -x and --by together"))
+                .hint("drop it, or drop --by"));
+        }
+    }
     if kind != "line" {
         let open = more::KINDS.contains(&kind);
-        let takes_by = open || matches!(kind, "scatter" | "spark" | "hist");
+        let takes_by = grouped || open || matches!(kind, "scatter" | "spark" | "hist");
         if let (Some(cycle), Some(by)) = (args.cycle, by) {
             let name = table.columns[by].name.replace(char::is_control, " ");
             let one = (0..table.row_count)
@@ -2360,23 +2861,37 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         return Err(Error::new("--log does not apply: percent changes go below 0")
             .hint("drop --log"));
     }
-    let level = match args.target.as_deref().filter(|_| kind == "line") {
+    if args.ci {
+        order::intervals_fit(args, kind, by.is_some() || facet.is_some(), ys.len())?;
+    }
+    // `--target x`: the line where y equals x.
+    let diagonal = matches!(kind, "line" | "scatter")
+        && args.target.as_deref().is_some_and(|t| matches!(t.trim(), "x" | "X" | "y=x" | "y = x"));
+    if diagonal && (indexed || args.cumulative || args.gap) {
+        return Err(Error::new("--target x compares y with x as they are in the file")
+            .hint("drop --index, --since, --cumulative and --gap"));
+    }
+    let level = match args.target.as_deref().filter(|_| matches!(kind, "line" | "scatter")) {
         Some(text) => {
             if facet.is_some() || args.vs.is_some() {
                 return Err(Error::new("--target works with lines on one plot only")
                     .hint("drop --target, or use trend line without --facet and --vs"));
             }
             let number = parse_number(text).map(|n| n.0).filter(|n| n.is_finite());
-            Some(number.ok_or_else(|| {
-                Error::new(format!("--target {text}: a line takes a number"))
-                    .hint("for example: --target 500")
-            })?)
+            match number {
+                _ if diagonal => None,
+                None => {
+                    return Err(Error::new(format!("--target {text}: a {kind} takes a number"))
+                        .hint("for example: --target 500, or --target x for the line y = x"));
+                }
+                number => number,
+            }
         }
         None => None,
     };
     let due = match &args.due {
         Some(text) => {
-            if level.is_none() {
+            if level.is_none() || kind != "line" {
                 return Err(Error::new("--due goes with --target on a line")
                     .hint("for example: --target 500 --due 2027-03-31"));
             }
@@ -2421,7 +2936,7 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             return Err(Error::new(format!("--facet does not split a {kind} chart"))
                 .hint("drop --facet, or use trend line"));
         }
-        if by.is_some() {
+        if by.is_some() && kind != "line" {
             return Err(Error::new("--facet and --by cannot be used together")
                 .hint("keep one: --facet for panels, --by for lines on one plot"));
         }
@@ -2431,10 +2946,10 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     // --lead asks about lines on one plot; --free asks for panels.
     let led = args.lead.is_some() && !args.free;
     let compared = args.index || args.since.is_some() || led;
-    let asked = args.top.is_some() || args.overlay || args.gap || !args.mark.is_empty() || compared;
+    let asked = args.top.is_some() || args.overlay || args.gap || !args.mark.is_empty() || compared || diagonal || args.ci;
     let groups = by.or(facet).filter(|_| kind == "hist");
     let split = by.filter(|_| kind == "line" && args.vs.is_none() && !asked);
-    let many_asked = split.is_some_and(|by| args.free || series_of(&table, by) > ONE_PLOT);
+    let many_asked = split.is_some_and(|by| args.free || args.auto && series_of(&table, by) > ONE_PLOT);
     if args.free && facet.is_none() && !many_asked && groups.is_none() {
         return Err(Error::new("--free works with --facet only")
             .hint("add --facet COL, or drop --free"));
@@ -2454,7 +2969,7 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         // Text with colour asked for is the colour drawing without its paint:
         // what a tool hands an assistant, so that the notes it reads are those
         // under the chart the person sees.
-        surface: if format == Format::Text && args.color != Some(true) {
+        surface: if format == Format::Text && args.color != Some(true) && args.out.is_none() {
             Surface::Plain
         } else {
             Surface::Colour
@@ -2463,7 +2978,7 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         height: args.height,
         title: args.title.clone(),
         unit: unit.clone(),
-        log: args.log,
+        log: args.log || tenfold,
         logx: args.logx,
         logy: args.logy,
         even: args.even,
@@ -2474,9 +2989,14 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         linear: args.linear || args.index || args.since.is_some(),
         index: args.index || args.since.is_some(),
         since,
+        order: listed,
+        intervals: Default::default(),
+        bands: Vec::new(),
         level,
+        diagonal,
         due,
         cumulative: false,
+        again: Default::default(),
         marks: if args.fine {
             Resolution::Braille
         } else {
@@ -2485,26 +3005,44 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         zone,
         theme: args.theme.unwrap_or(Theme::Ember),
         top: args.top,
+        ascii: args.ascii,
+        as_is: args.as_is,
         stats: args.stats,
         live: args.follow && stdout_is_terminal,
+        track_rows: args.exploring,
         summary: !args.no_summary,
-        no_gap: args.no_gap,
+        no_gap: args.no_gap || diagonal || args.ci,
         overlay: args.overlay,
-        raw: args.raw,
+        raw: args.raw || measured || !args.auto,
+        as_asked: !args.auto,
+        own_marks: args.own_marks,
+        apart: args.facet.is_some(),
+        every_gap: measured,
+        period_means,
+        group_means: false,
         annotations: args.mark.clone(),
         versus: false,
         style: args.style.unwrap_or_default(),
         lead: args.lead,
         better: args.better,
         folded: None,
+        counted: None,
         combine: match (args.sum, args.mean) {
             (true, _) => Combine::Sum,
             (_, true) => Combine::Mean,
+            // Parts of a whole are totals, where the values add up.
+            _ if args.share && !args.per.is_some() => {
+                let plain = Options { unit: unit.clone(), better: args.better, ..Options::default() };
+                match ys.first().is_some_and(|&y| chart::bar::averaged_by_name(&table.columns[y], &plain)) {
+                    true => Combine::Auto,
+                    false => Combine::Sum,
+                }
+            }
             _ => Combine::Auto,
         },
         pooled: false,
         rows: None,
-        tallied: by_counted,
+        tallied: by_counted && !period_means,
     };
     // The time column whose rows are counted per period: bars with no -y, over
     // times, where there is no number to draw or a period was asked for. A
@@ -2539,12 +3077,15 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             })
         })
         .flatten()
+        // Pairs of names are not periods.
+        .filter(|_| !grouped)
         // Ids are no values: beside only those, the rows are what there is.
         .filter(|_| {
             let id = |&i: &usize| id_name(&table.columns[i].name).is_some();
             periodic || numbers(&table, &[]).iter().all(id)
         });
     if kind == "bar"
+        && !grouped
         && counted.is_none()
         && args.vs.is_none()
         && !ys.is_empty()
@@ -2574,7 +3115,7 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             .hint("add --per week or --per month, or use trend line"));
     }
     if periodic && counted.is_none() {
-        return Err(Error::new("--per groups rows by period of time: bar and a column of times")
+        return Err(Error::new("--per groups rows by period of time: bar or line, and a column of times")
             .hint("trend bar FILE -x date --per month, or add -y COL for its mean per month")
             .hint("a column of whole years is read as times when it is named year or yr"));
     }
@@ -2607,7 +3148,7 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     if args.sum && args.mean {
         return Err(Error::new("--sum and --mean cannot be used together").hint("drop one"));
     }
-    let flags = [("--sum", args.sum && !by_counted), ("--mean", args.mean)];
+    let flags = [("--sum", args.sum && !by_counted), ("--mean", args.mean && !by_counted)];
     if let Some((flag, _)) = flags.iter().find(|f| f.1) {
         let heat = kind == "heat";
         if !heat && (!matches!(kind, "bar" | "change") || (ys.is_empty() && !id_counted)) {
@@ -2679,46 +3220,84 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             options.unit = written.map(|w| w.1.trim().to_string()).filter(|u| !u.is_empty());
         }
     }
-    let open = kind == "line" && by.is_none() && facet.is_none() && args.vs.is_none();
+    // Columns nobody named are looked at too, for a code that means missing.
+    if args.y.is_empty() && args.z.is_none() && args.vs.is_none() && !by_counted {
+        let taken = match kind {
+            "line" => line_columns(&table, x, Vec::new(), by.or(facet)).map_or(Vec::new(), |s| s.0.ys),
+            "scatter" => scatter_spec(&table, x, &[], by).map_or(Vec::new(), |s| vec![s.x, s.y]),
+            "hist" => Some(numbers(&table, &[])).filter(|n| n.len() == 1).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let codes: Vec<String> =
+            taken.iter().filter(|&&i| Some(i) != x).filter_map(|&i| dirty::code_note(&table, i)).collect();
+        table.notes.extend(codes);
+    }
+    let mut interval_stats = Vec::new();
+    if args.ci && kind == "line" {
+        let spec = line_columns(&table, x, ys.clone(), by)?.0;
+        let (bands, notes, stats) = chart::interval::of_lines(&mut table, spec.x, &spec.ys, spec.by)?;
+        table.notes.extend(notes);
+        (options.bands, interval_stats) = (bands, stats);
+        // The values are means from here on: they are never added up.
+        options.group_means = true;
+        (x, ys, by) = (Some(spec.x), spec.ys, spec.by);
+    }
+    let open = kind == "line" && by.is_none() && facet.is_none() && args.vs.is_none() && !args.ci;
     if open {
+        // Beside lines a thousand times larger one lies on the axis all along.
+        if let Some((spec, _)) = line_columns(&table, x, ys.clone(), None).ok().filter(|_| args.y.is_empty() && !options.log) {
+            let small = far_smaller(&table, &spec.ys);
+            if !small.is_empty() {
+                let names: Vec<String> = small.iter().map(|&i| quote_arg(&table.columns[i].name)).collect();
+                let s = if small.len() == 1 { " is" } else { "s are" };
+                table.notes.push(format!(
+                    "{} column{s} over 1,000 times smaller and left out: -y {} draws it",
+                    small.len(),
+                    names.join(" -y ")
+                ));
+                (x, ys) = (Some(spec.x), spec.ys.into_iter().filter(|y| !small.contains(y)).collect());
+            }
+        }
         if let Ok((spec, _)) = line_columns(&table, x, ys.clone(), None) {
             if let Some(shared) = shared_x(&table, spec.x, &spec.ys) {
                 let group = told_apart(&table, spec.x).filter(|_| table.log_x.is_none());
-                if let Some((group, rows)) = group {
-                    let name = table.columns[group].name.clone();
-                    if spec.ys.len() == 1 {
-                        table.notes.push(format!("one line per {name}"));
+                // With both columns named the chart is what was asked.
+                let named = args.x.is_some() && !args.y.is_empty() && !args.auto;
+                match group {
+                    Some((group, _)) if spec.ys.len() == 1 && !named => {
+                        table.notes.push(format!("one line per {}", table.columns[group].name));
                         (x, by) = (Some(spec.x), Some(group));
                         ys = spec.ys;
-                    } else {
-                        let each = table.columns[spec.x].name.clone();
-                        let shared = match rows {
-                            0 => format!("several rows share a {each}"),
-                            n => format!("{n} rows share each {each}"),
-                        };
-                        table.notes.push(format!("{shared}, one per {name}: the lines pool them"));
+                    }
+                    _ if args.auto => {
+                        // The dates of rows are counted before they become means.
+                        let whole = table.clone();
+                        let rows = averaged(&mut table, spec.x, &spec.ys, &options.zone);
+                        table.notes.push(pooled_note(&whole, spec.x, shared, rows.as_ref().map(|r| r.by)));
+                        options.pooled = rows.is_none();
+                        options.rows = rows;
+                    }
+                    _ if args.raw => {
+                        table.notes.push(pooled_note(&table, spec.x, shared, None));
                         options.pooled = true;
                     }
-                } else {
-                    // The dates of rows are counted before they become means.
-                    let said = |table: &Table, by| pooled_note(table, spec.x, shared, by);
-                    let whole = table.clone();
-                    match averaged(&mut table, spec.x, &spec.ys, &options.zone) {
-                        Some(rows) => {
-                            table.notes.push(said(&whole, Some(rows.by)));
-                            options.rows = Some(rows);
-                        }
-                        None => {
-                            table.notes.push(said(&whole, None));
-                            options.pooled = true;
-                        }
+                    _ => {
+                        let said = chart::meanrows::apply(&mut table, spec.x, &spec.ys);
+                        table.notes.push(match group {
+                            Some((group, _)) => {
+                                format!("{said}; --by {} draws a line for each", quote_arg(&table.columns[group].name))
+                            }
+                            None => said,
+                        });
+                        options.group_means = true;
                     }
                 }
                 if options.rows.is_some() && options.annotations.is_empty() {
                     options.annotations = vec!["none".to_string()];
                 }
                 if options.pooled {
-                    options.summary = false;
+                    // The points on each side of y = x are counted all the same.
+                    options.summary &= options.diagonal;
                     if options.annotations.is_empty() {
                         options.annotations = vec!["none".to_string()];
                     }
@@ -2736,7 +3315,18 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     let many = by
         .filter(|_| kind == "line" && args.vs.is_none() && !asked)
         .map(|by| (by, series_of(&table, by)))
-        .filter(|&(_, series)| args.free || series > ONE_PLOT);
+        .filter(|&(_, series)| args.free || args.auto && series > ONE_PLOT);
+    // Several rows of a group at one x are drawn as their mean there, but for
+    // means of longer periods, which are taken from the rows themselves.
+    let grouped_line = kind == "line" && facet.is_none() && args.vs.is_none() && !by_counted;
+    if let Some(by) = by.filter(|_| grouped_line && !args.raw && !args.cumulative && !args.ci) {
+        if let Ok((spec, _)) = line_columns(&table, x, ys.clone(), Some(by)) {
+            let kept = args.auto && many.is_none() && chart::line::in_periods(&table, &spec, &options);
+            options.group_means = !kept && chart::groupmeans::apply(&mut table, spec.x, by, spec.ys[0]);
+            // Means that all rise are no running totals of a race.
+            options.no_gap |= options.group_means;
+        }
+    }
     let drawn_ys = ys.clone();
     // --lead and --better describe the question, so every kind accepts them;
     // a kind with no use for them draws as it would without.
@@ -2765,6 +3355,11 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
                 }
             }
         }
+        _ if grouped => {
+            // `grouped` has both.
+            let columns = (x.unwrap_or_default(), by.unwrap_or_default());
+            chart::grouped::chart(&table, columns, ys.first().copied(), args.as_is, &options)?
+        }
         _ if several || more::KINDS.contains(&kind) => {
             let asked = more::Asked {
                 kind,
@@ -2790,7 +3385,18 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
                 Some(name) => BarSpec { name, value: None, sort: args.sort },
                 None => bar_spec(&table, x, &ys, args.sort)?,
             };
-            chart::bar::chart(&table, &(&spec).into(), &options)?
+            if args.ci {
+                let Some(value) = spec.value else {
+                    return Err(Error::new("--ci is the interval of a mean, and rows are counted here")
+                        .hint("name a number column: -y COL --mean"));
+                };
+                let (intervals, note, stats) = chart::interval::of_names(&table, spec.name, value)?;
+                table.notes.insert(0, note);
+                (options.intervals, interval_stats) = (intervals, stats);
+            }
+            chart::eye::bars(&table, (spec.name, spec.value), &options, &|options| {
+                chart::bar::chart(&table, &(&spec).into(), options)
+            })?
         }
         "hist" => {
             let ask = more::HistAsk {
@@ -2804,13 +3410,25 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
         }
         "scatter" => {
             let spec = scatter_spec(&table, x, &ys, by)?;
-            // A few groups are a panel each: on one plot they hide each other.
-            // Named points need the one plot.
+            // Groups share the plot, a colour each; --facet gives them a panel
+            // each. Named points need the one plot.
             use chart::scatter::panels;
-            let apart = by.is_some() && !args.overlay && options.label.is_none();
-            match apart && (2..=panels::MOST).contains(&panels::groups(&table, &spec)) {
-                true => panels::render(&table, &spec, &options)?,
-                false => chart::scatter::render(&table, &spec, &options)?.0,
+            let apart = args.facet.is_some() && by.is_some() && !args.overlay && options.label.is_none();
+            // Dots that merge into a block count nothing: the number of points in
+            // each cell is drawn. --raw draws the dots.
+            let plain = by.is_none() && options.label.is_none() && options.annotations.is_empty() && options.level.is_none();
+            let numbers = [spec.x, spec.y].iter().all(|&i| table.columns[i].kind == Kind::Number);
+            let dots = args.raw || args.fine || args.log || args.logx || args.logy;
+            let full = if plain && numbers && !dots { chart::scatter::filled(&table, &spec, &options) } else { None };
+            if let Some((logx, logy)) = full {
+                let options = Options { logx, logy, ..options.clone() };
+                let ask = chart::forms::Ask { x: Some(spec.x), ys: vec![spec.y], ascii: args.ascii, ..Default::default() };
+                table.notes.push("too many points for dots, so each cell shows how many it holds; --raw draws the dots".into());
+                chart::forms::render("density", &table, &ask, &options)?
+            } else if apart && (2..=panels::MOST).contains(&panels::groups(&table, &spec)) {
+                panels::render(&table, &spec, &options)?
+            } else {
+                chart::scatter::render(&table, &spec, &options)?.0
             }
         }
         "heat" => {
@@ -2854,8 +3472,27 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
                 }
                 chart::heat::render(&grid, &spec, &options)?.0
             } else {
-                let spec = heat_spec(&table, x, &ys, z)?;
-                chart::heat::render(&table, &spec, &options)?.0
+                // No value named: the rows are what there is to count, unless
+                // each cell has one row, which holds its value.
+                let named = x.zip(ys.first().copied()).filter(|_| z.is_none() && ys.len() == 1);
+                let spec = heat_spec(&table, x, &ys, z);
+                let asked = args.sum || args.mean;
+                let axes = named.or_else(|| spec.as_ref().ok().filter(|_| z.is_none()).map(|s| (s.x, s.y)));
+                let count = axes.filter(|&(x, y)| {
+                    spec.is_err() || !asked && chart::crosstab::shares_cells(&table, x, y)
+                });
+                if let Some((x, y)) = count {
+                    let (grid, spec, rows) = chart::crosstab::counted(&table, x, y);
+                    options.counted = Some(rows);
+                    chart::heat::render(&grid, &spec, &options)?.0
+                } else {
+                    let spec = spec?;
+                    if named.is_some() || axes.is_some_and(|(x, y)| asked && chart::crosstab::shares_cells(&table, x, y)) {
+                        let name = table.columns[spec.z].name.replace(char::is_control, " ");
+                        table.notes.push(format!("no -z given: the cells show {name}"));
+                    }
+                    chart::heat::render(&table, &spec, &options)?.0
+                }
             }
         }
         "spark" => {
@@ -2881,6 +3518,12 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
             chart::spark::render(&table, &spec, &options)?.0
         }
         _ => match facet {
+            Some(facet) if by.is_some_and(|by| by != facet) || ys.len() > 1 => {
+                let (spec, left_out) = line_columns(&table, x, ys, by)?;
+                table.notes.extend(left_out);
+                let raw = args.raw || args.cumulative;
+                chart::facetby::render(&table, &spec, facet, (args.free, raw), &options)?
+            }
             Some(facet) => {
                 let spec = facet_spec(&table, x, ys.clone(), facet, args.free)?;
                 table.notes.extend(line_columns(&table, x, ys, Some(facet))?.1);
@@ -2906,16 +3549,28 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
                         frame
                     }
                     None if args.gap => chart::line::render_gap(&table, &spec, &options)?,
-                    None => short_series(args, &table, &spec, &options)?,
+                    None => chart::eye::lines(&table, &spec, &options, &|options| {
+                        short_series(args, &table, &spec, options)
+                    })?,
                 }
             }
         },
     };
     let mut frame = frame;
+    if options.group_means && !args.ci {
+        let over = x.or_else(|| line_columns(&table, x, drawn_ys.clone(), by).ok().map(|s| s.0.x));
+        if let Some(over) = over {
+            frame.name_zone(&format!("mean at each {}", table.columns[over].name.replace(char::is_control, " ")));
+        }
+    }
     if options.pooled || options.rows.is_some() {
         unpooled(&mut frame.meta.stats);
     }
+    if options.stats && options.group_means && !args.ci {
+        frame.meta.stats.push("each value is the mean of a group's rows at one x; --raw draws the single rows".to_string());
+    }
     if options.stats {
+        frame.meta.stats.append(&mut interval_stats);
         // What became of the several values a name has in a named column.
         let spread = kind == "range" || drawn_ys.len() > 2;
         let name = bar_name(&table, x, &drawn_ys)
@@ -2979,7 +3634,7 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     if let Some((time, zone_name)) = clock.zip(zone_name) {
         let named = x.filter(|&i| is_time(i)).or(counted);
         let over = match kind {
-            "scatter" | "hist" => named == Some(time),
+            "scatter" | "hist" | "violin" | "ridge" | "box" | "swarm" | "ecdf" => named == Some(time),
             "heat" => named == Some(time) || x.is_none() && bare,
             // Bars of named things are not over time.
             "bar" | "change" | "range" => {
@@ -2999,19 +3654,8 @@ fn draw(args: &Args, input: Input<'_>, stdout_is_terminal: bool) -> Result<Strin
     if let Some(tail) = args.unit_tail.as_ref().filter(|_| !said()) {
         frame.name_zone(tail);
     }
-    let mut out = match format {
-        Format::Text => frame.to_plain(),
-        Format::Ansi => frame.to_ansi(),
-        Format::Runs => return Ok(frame.to_runs_json()),
-    };
-    if !frame.meta.stats.is_empty() {
-        out.push('\n');
-        for line in &frame.meta.stats {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    Ok(if args.ascii { crate::frame::ascii(&out) } else { out })
+    let own = !by_counted && args.vs.is_none() && !args.cumulative;
+    Ok(Drawn { frame, format, kind: kind.to_string(), x, ys: drawn_ys, by, own })
 }
 
 /// Run the command line. Returns the exit code: 0, or 2 with a message.
@@ -3032,6 +3676,14 @@ fn run_with(
     stderr: &mut dyn Write,
     real_stdin: bool,
 ) -> i32 {
+    if let Some(rest) = explore::asked(args) {
+        return explore::run(&rest, input, output, stderr);
+    }
+    if real_stdin && input.is_terminal && output.is_terminal
+        && matches!(args, [file] if !file.starts_with('-') && std::path::Path::new(file).is_file())
+    {
+        return explore::run(args, input, output, stderr);
+    }
     let result = parse_args(args).and_then(|args| {
         if args.help {
             Ok(HELP.to_string())

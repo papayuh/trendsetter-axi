@@ -150,7 +150,7 @@ fn what_does_not_add_up_is_averaged() {
 
 #[test]
 fn what_adds_up_is_totalled() {
-    let out = ok(&["bar", "-x", "endpoint", "-y", "hits", "--stats"], ENDPOINTS);
+    let out = ok(&["bar", "-x", "endpoint", "-y", "hits", "--sum", "--stats"], ENDPOINTS);
     for line in [
         "/a: 3",
         "/b: 12",
@@ -247,21 +247,21 @@ fn a_scatter_compares_a_fifth_at_each_end() {
     let out = ok(&["scatter"], &format!("girth_in,volume_ft3\n{rows}"));
     // By hand: (10.3+10.3+10.2+16.4+18.8+19.7)/6 = 14.28 and
     // (55.4+55.7+58.3+51.5+51.0+77.0)/6 = 58.15.
-    let want = "volume ft3 averages 14.28 where girth in is up to 10.8, 58.15 from 17.3 up";
+    let want = "volume ft3 averages 14.28 where girth in is 10.8 or less, 58.15 where it is 17.3 or more";
     assert!(flat(&out).contains(want), "{out}");
 }
 
 #[test]
 fn a_lone_column_of_counts_is_added_up() {
     let csv = "message,day,count\ntimeout,Mon,5\ntimeout,Tue,7\nreset,Mon,2\nreset,Tue,1\n";
-    let out = ok(&["bar", "-x", "message", "--stats"], csv);
+    let out = ok(&["bar", "-x", "message", "-y", "count", "--sum", "--stats"], csv);
     assert!(has_line(&out, "timeout: 12") && has_line(&out, "reset: 3"), "{out}");
     assert!(has_line(&out, "each bar is the total of 2 rows"), "{out}");
     assert!(!out.contains("counted") && !out.contains("y: none given"), "{out}");
     // An id beside it changes nothing.
     let csv = "id,message,hits\n7,a,5\n9,a,7\n12,b,2\n";
-    let out = ok(&["bar", "-x", "message", "--stats"], csv);
-    assert!(has_line(&out, "a: 12") && out.contains("each bar is the total of 1 to 2 rows: more rows make a longer bar"), "{out}");
+    let out = ok(&["bar", "-x", "message", "-y", "hits", "--sum", "--stats"], csv);
+    assert!(has_line(&out, "a: 12") && out.contains("each bar is the total of 1 to 2 rows"), "{out}");
     // Any other name, or two number columns, and the rows are counted.
     for csv in ["message,ms\na,5\na,7\nb,2\n", "message,count,bytes_total\na,5,1\na,7,1\nb,2,1\n"] {
         let out = ok(&["bar", "-x", "message", "--stats"], csv);
@@ -348,9 +348,9 @@ fn one_column_of_rows_that_share_a_date_is_a_line_per_group() {
 
 #[test]
 fn pooled_lines_say_so_and_give_no_row_as_their_value() {
-    let out = ok(&["--stats"], &teams(true));
+    let out = ok(&["line", "--raw", "--stats"], &teams(true));
     let said = flat(&out);
-    assert!(said.contains("3 rows share each date, one per team: the lines pool them"), "{out}");
+    assert!(said.contains("60 rows on 20 dates: several rows share a date and the line pools them"), "{out}");
     for word in ["last value", "last=", "first=", "change=", "ranged", "wins 20", "rise:", "crosses:"] {
         assert!(!out.contains(word), "{word}: {out}");
     }

@@ -53,7 +53,7 @@ pub struct Fmt<'a> {
 
 impl Fmt<'_> {
     /// `on` a day, `in` a month or a year, else `at`.
-    fn before(&self, x: &str) -> &'static str {
+    pub(crate) fn before(&self, x: &str) -> &'static str {
         if self.year {
             "in"
         } else {
@@ -387,9 +387,7 @@ fn one_series(series: &SeriesFacts, said: &str, fmt: &Fmt, marks: &[Stated], log
             None => said,
         })
     };
-    // Whether a comma would not keep the two apart.
     let tied = times_at(points, low.1) > 1 || times_at(points, high.1) > 1;
-    let between = if tied { "; " } else { ", " };
     if !went || noisy {
         if let Some(two) = two_levels(points, fmt) {
             return lead(two);
@@ -418,7 +416,7 @@ fn one_series(series: &SeriesFacts, said: &str, fmt: &Fmt, marks: &[Stated], log
             _ if trendless(&values) => format!("{ends}, with no clear trend"),
             // Read in order, "from ... to" must not run back in time.
             (_, Some(l), Some(h)) if !tied && low.0 <= high.0 => format!("ranged from {l} to {h}"),
-            (_, Some(l), Some(h)) if !tied => format!("high {h}, low {l}"),
+            (_, Some(l), Some(h)) if !tied => format!("peaked at {h}, with a low of {l}"),
             _ => ends,
         };
         return lead(out);
@@ -435,15 +433,12 @@ fn one_series(series: &SeriesFacts, said: &str, fmt: &Fmt, marks: &[Stated], log
     let owed = |p: (f64, f64)| marks.iter().any(|m| m.0 == p.0 && m.1.is_empty());
     let peaked = (high.1 > first && high.1 > last) || owed(high);
     let dipped = (low.1 < first && low.1 < last) || owed(low);
-    let extremes: Vec<String> = [("high", high, peaked), ("low", low, dipped)]
-        .into_iter()
-        .filter(|e| e.2)
-        .filter_map(|(word, p, _)| Some(format!("{word} {}", placed(p)?)))
-        .collect();
-    if extremes.is_empty() {
-        lead(head)
-    } else {
-        lead(head) + "; " + &extremes.join(between)
+    let held = |p: (f64, f64), told: bool| placed(p).filter(|_| told);
+    match (held(high, peaked), held(low, dipped)) {
+        (Some(h), Some(l)) => format!("{}; it peaked at {h}, with a low of {l}", lead(head)),
+        (Some(h), None) => format!("{}; it peaked at {h}", lead(head)),
+        (None, Some(l)) => format!("{}; its low was {l}", lead(head)),
+        (None, None) => lead(head),
     }
 }
 
@@ -464,7 +459,7 @@ fn trendless(values: &[f64]) -> bool {
     n >= TREND_POINTS && (score as f64).abs() < TRENDLESS * (n * (n - 1) / 2) as f64
 }
 
-/// `at 40 in 78 of 120 values, else at 0`: a series of two values that goes
+/// `is 40 in 78 of 120 values and 0 in the rest`: a series of two values that goes
 /// from one to the other more than once.
 fn two_levels(points: &[(f64, f64)], fmt: &Fmt) -> Option<String> {
     let a = points.first()?.1;
@@ -476,7 +471,7 @@ fn two_levels(points: &[(f64, f64)], fmt: &Fmt) -> Option<String> {
     let (often, other) = if 2 * times_at(points, a) >= points.len() { (a, b) } else { (b, a) };
     let count = |k: usize| group_thousands(&k.to_string());
     Some(format!(
-        "at {} in {} of {} values, else at {}",
+        "is {} in {} of {} values and {} in the rest",
         (fmt.value)(often),
         count(times_at(points, often)),
         count(points.len()),
@@ -548,7 +543,8 @@ const TURN_POINTS: usize = 24;
 /// value being the first of those (the zigzag rule). The furthest value reached
 /// after the last turn is one too where it is the highest or lowest of all and
 /// not the last. Past [`MOST_TURNS`] the two ends of the smallest swing go
-/// first; the flag says that some did.
+/// first, but never the highest or lowest value; past twice as many those two
+/// alone are left. The flag says that some went.
 pub(crate) fn turns(values: &[f64]) -> (Vec<usize>, bool) {
     let n = values.len();
     let (low, high) = crate::stats::range(values.iter().copied());
@@ -576,13 +572,25 @@ pub(crate) fn turns(values: &[f64]) -> (Vec<usize>, bool) {
         found.push(far);
     }
     let cut = found.len() > MOST_TURNS;
+    // The highest and the lowest value are never the ones to go.
+    let ends: Vec<usize> = [low, high]
+        .iter()
+        .filter_map(|end| found.iter().copied().find(|&k| values[k] == *end))
+        .collect();
+    if found.len() > 2 * MOST_TURNS {
+        // Most of the turns would go: those left would be any five of many.
+        found.retain(|k| ends.contains(k));
+    }
     while found.len() > MOST_TURNS {
         let size = |k: usize| {
             let next = found.get(k + 1).copied().unwrap_or(n - 1);
             (values[next] - values[found[k]]).abs()
         };
+        let open = |k: usize| found[k..(k + 2).min(found.len())].iter().all(|i| !ends.contains(i));
         // The first of equal swings.
-        let k = (0..found.len()).fold(0, |k, i| if size(i) < size(k) { i } else { k });
+        let Some(k) = (0..found.len()).filter(|&k| open(k)).reduce(|k, i| if size(i) < size(k) { i } else { k }) else {
+            break;
+        };
         found.drain(k..(k + 2).min(found.len()));
     }
     let (low, high) = crate::stats::range(values.iter().copied());
@@ -598,11 +606,11 @@ pub(crate) fn turns(values: &[f64]) -> (Vec<usize>, bool) {
 }
 
 /// The path of a series in time order, from its first value through each of the
-/// [`turns`] to its end: `from 2.25 in Dec 2016 down to 1.77 in Apr 2020, up to
-/// 5.01 in Jun 2022; ends at 3.32`. Every number is one value of the series.
+/// [`turns`] to its end: `fell from 2.25 in Dec 2016 to 1.77 in Apr 2020, rose to
+/// 5.01 in Jun 2022 and ended at 3.32`. Every number is one value of the series.
 pub(crate) fn path(
     points: &[(f64, f64)],
-    (turned, cut): &(Vec<usize>, bool),
+    turned: &[usize],
     fmt: &Fmt,
     word: Option<&str>,
 ) -> String {
@@ -611,23 +619,22 @@ pub(crate) fn path(
         let x = (fmt.x)(points[k].0);
         format!("{} {} {x}", value(k), fmt.before(&x))
     };
-    let mut out = format!("from {}", dated(0));
-    let mut from = 0;
-    for (i, &k) in turned.iter().enumerate() {
-        let way = match points[k].1.total_cmp(&points[from].1) {
-            Ordering::Greater => "up to",
-            Ordering::Less => "down to",
-            Ordering::Equal => "back to",
+    let verb = |a: usize, b: usize| if points[b].1 > points[a].1 { "rose" } else { "fell" };
+    let last = points.len() - 1;
+    let word = word.map_or(String::new(), |w| format!(" {w}"));
+    let Some((&first, more)) = turned.split_first() else {
+        return match value(0) == value(last) {
+            true => format!("began and ended at {}{word}", value(0)),
+            false => format!("{} from {} to {}{word}", verb(0, last), dated(0), value(last)),
         };
-        let comma = if i == 0 { "" } else { "," };
-        out += &format!("{comma} {way} {}", dated(k));
+    };
+    let mut out = format!("{} from {} to {}", verb(0, first), dated(0), dated(first));
+    let mut from = first;
+    for &k in more {
+        out += &format!(", {} to {}", verb(from, k), dated(k));
         from = k;
     }
-    if *cut {
-        out += ", among other turns";
-    }
-    let word = word.map_or(String::new(), |w| format!(" {w}"));
-    format!("{out}, ends at {}{word}", value(points.len() - 1))
+    format!("{out} and ended at {}{word}", value(last))
 }
 
 /// `V on X` for the point `p`, or nothing for what a mark says. A value that
@@ -710,6 +717,42 @@ pub(crate) fn stretched(
     // Told though a mark says it too.
     placed(points, points[i], fmt, &[])
         .map_or(lead.clone(), |said| format!("{lead}; {word} {said}"))
+}
+
+/// `value rose 58%, from 101.9 to 160.9; high 163.7 on Jun 18, low 97.6 on Feb
+/// 18`: the first and the last value of a lone series, then the ends between
+/// them. `None` for two points, whose ends are all there is, and for a change
+/// too small to print.
+pub(crate) fn went(series: &SeriesFacts, name: &str, fmt: &Fmt) -> Option<String> {
+    let points = series.points;
+    let (first, last) = (points.first()?, points.last()?);
+    let value = |v: f64| minus(&(fmt.value)(v));
+    if points.len() < 3 || value(first.1) == value(last.1) {
+        return None;
+    }
+    let verb = if last.1 > first.1 { "rose" } else { "fell" };
+    let by = match change(first.1, last.1) {
+        _ if told_in_points(&[series], fmt.value) => {
+            format!(" {},", points_apart(printed(first.1, fmt.value), printed(last.1, fmt.value)))
+        }
+        Some(Change::Percent(by)) => format!(" {by},"),
+        Some(Change::Times(by)) => format!(" to {by} its start,"),
+        None => String::new(),
+    };
+    let name = if name.is_empty() { String::new() } else { format!("{name} ") };
+    let mut said = format!("{name}{verb}{by} from {} to {}", value(first.1), value(last.1));
+    let end = |sign: f64| points.iter().copied().reduce(|a, b| if sign * b.1 > sign * a.1 { b } else { a });
+    let ends = [("high", end(1.0)?), ("low", end(-1.0)?)].into_iter().filter(|(_, p)| p.1 != first.1 && p.1 != last.1);
+    let ends: Vec<String> = ends
+        .map(|(which, p)| {
+            let x = (fmt.x)(p.0);
+            format!("{which} {} {} {x}", value(p.1), fmt.before(&x))
+        })
+        .collect();
+    if !ends.is_empty() {
+        said += &format!("; {}", ends.join(", "));
+    }
+    Some(said)
 }
 
 /// The story of a lone series with no change of level and no drift, whose
@@ -1102,6 +1145,41 @@ pub(crate) fn event(
     Some((s, out))
 }
 
+/// What two lines in one unit say where one led and no longer does.
+pub(crate) fn lead_closed(series: &[SeriesFacts], name: &dyn Fn(usize) -> String, fmt: &Fmt) -> Option<String> {
+    let told: Vec<usize> = (0..series.len()).filter(|&i| !series[i].points.is_empty()).collect();
+    let &[a, b] = &told[..] else { return None };
+    let points = told_in_points(&[&series[a], &series[b]], fmt.value);
+    let size = |v: f64| if points { points_apart(0.0, v) } else { (fmt.value)(v) };
+    crate::gaps::closed(series, &told, name, fmt, &size)
+}
+
+/// What is said instead of who ends highest, where that is not the story:
+/// nothing, where the lines end at different places and each has its value
+/// beside it, else where they lie widest apart.
+fn end_untold(
+    series: &[SeriesFacts],
+    ends: &[(usize, f64)],
+    name: &dyn Fn(usize) -> String,
+    fmt: &Fmt,
+) -> Option<String> {
+    if ends.len() < 2 {
+        return None;
+    }
+    if crate::gaps::reaching(series, ends).len() < ends.len() {
+        return Some(String::new());
+    }
+    let told: Vec<usize> = ends.iter().map(|e| e.0).collect();
+    crate::gaps::widest(series, &told, name, fmt)
+}
+
+/// [`lead_closed`], else [`end_untold`], of all the series.
+pub(crate) fn apart_told(series: &[SeriesFacts], name: &dyn Fn(usize) -> String, fmt: &Fmt) -> Option<String> {
+    let ends: Vec<(usize, f64)> =
+        series.iter().enumerate().filter_map(|(i, s)| Some((i, s.points.last()?.1))).collect();
+    lead_closed(series, name, fmt).or_else(|| end_untold(series, &ends, name, fmt))
+}
+
 /// How the series move, or how their last values compare.
 pub fn line(series: &[SeriesFacts], fmt: &Fmt) -> String {
     line_marked(series, fmt, &[], true)
@@ -1180,6 +1258,9 @@ pub(crate) fn line_judged(
     if !alike && !one_word && told.len() == 2 {
         return apart(series, names, &told, fmt, marks, log);
     }
+    if let Some(said) = lead_closed(series, &name, fmt) {
+        return said;
+    }
     if told.len() > 1 {
         if let Some((_, said)) = event(series, &told, &name, fmt, marks) {
             return said;
@@ -1230,6 +1311,9 @@ pub(crate) fn line_judged(
         ) + &peak;
     }
     if let Some(said) = all_moved(series, &ends, &name, fmt) {
+        return said;
+    }
+    if let Some(said) = end_untold(series, &ends, &name, fmt) {
         return said;
     }
     match ends[..] {
@@ -1538,11 +1622,12 @@ impl Extremes {
                 // Counted among fewer than all the bars: said, so that `9 of
                 // 23` and `5 of 22` do not read as a slip.
                 _ if who.len() > NAMED && of < rows.len() => format!(
-                    "{} of the {} that are over are {which} at {}",
+                    "{} of the {} that are over share the {which}, {}",
                     group_thousands(&who.len().to_string()),
                     group_thousands(&of.to_string()),
                     show(v)
                 ),
+                _ if who.len() > NAMED => format!("{} share the {which}, {}", sharers(who, of), show(v)),
                 _ => format!("{} are {which} at {}", sharers(who, of), show(v)),
             }
         };
@@ -1581,7 +1666,11 @@ pub(crate) fn column_ends(
         rows,
         open,
         &|name, v| crate::chart::words::end_at("highest", name, v),
-        &|name, v| crate::chart::words::end_at("lowest", name, v),
+        // After the highest, or by itself.
+        &|name, v| match top.is_empty() {
+            true => crate::chart::words::end_at("lowest", name, v),
+            false => format!("{name} lowest at {v}"),
+        },
         show,
     );
     if least < 0.0 && most > 0.0 {
@@ -1607,7 +1696,8 @@ pub(crate) fn not_over(sentence: String, open: Option<&str>) -> String {
 pub(crate) fn caveat(clause: &str) -> bool {
     // That rows have no value is a warning too ([`crate::chart`]).
     let lost = clause.contains(" of ") && clause.contains(" no value");
-    clause.ends_with(NOT_OVER) || lost
+    // A country that holds the most of few points on land is not where most are.
+    clause.ends_with(NOT_OVER) || lost || clause == "most lie at sea"
 }
 
 /// Rows counted per period, every period from the first row to the last: the
@@ -1686,56 +1776,6 @@ pub(crate) fn periods(
         _ => format!(", not counting the last {per}"),
     };
     format!("{out}; {low}{of}")
-}
-
-/// The category that moved most from `before` to `now`, and how many rose.
-/// Rows are `(name, now, before)`.
-pub fn bars_versus(rows: &[(&str, f64, f64)], fmt: &Fmt) -> String {
-    let rows: Vec<(&str, f64, f64)> = rows
-        .iter()
-        .copied()
-        .filter(|r| r.1.is_finite() && r.2.is_finite())
-        .collect();
-    let Some(&start) = rows.first() else {
-        return String::new();
-    };
-    let moved = |r: (&str, f64, f64)| (r.1 - r.2).abs();
-    // The first of equal changes.
-    let top = rows
-        .iter()
-        .fold(start, |top, &r| if moved(r) > moved(top) { r } else { top });
-    if moved(top) == 0.0 {
-        return "no category changed".to_string();
-    }
-    let (name, now, before) = top;
-    let value = fmt.value;
-    let how = match change(before, now) {
-        _ if value(now).ends_with('%') && value(before).ends_with('%') => {
-            let way = if now > before { "up" } else { "down" };
-            format!(" ({way} {})", points_apart(printed(before, value), printed(now, value)))
-        }
-        Some(Change::Percent(s)) => {
-            let way = if now > before { "up" } else { "down" };
-            format!(" ({way} {s})")
-        }
-        Some(Change::Times(s)) => format!(" ({s} as high)"),
-        None => String::new(),
-    };
-    let mut out = format!(
-        "{} changed most: {} to {}{how}",
-        clean(name),
-        value(before),
-        value(now)
-    );
-    if rows.len() >= 2 {
-        let rose = rows.iter().filter(|r| r.1 > r.2).count();
-        out.push_str(&format!(
-            "; {} of {} rose",
-            group_thousands(&rose.to_string()),
-            group_thousands(&rows.len().to_string())
-        ));
-    }
-    out
 }
 
 /// The groups' medians: each of up to four in the order given, else the two
@@ -1907,7 +1947,7 @@ pub fn heat(cells: &[(&str, &str, f64)], fmt: &Fmt) -> String {
         return format!("{} and {} {way}, at {}", clean(a), clean(b), value(v));
     }
     if cells.len() == 1 {
-        return format!("highest {} at {}", value(start.2), at(start));
+        return format!("{} is {}", at(start), value(start.2));
     }
     let (mut high, mut low) = (start, start);
     for &c in &cells {
@@ -1923,17 +1963,17 @@ pub fn heat(cells: &[(&str, &str, f64)], fmt: &Fmt) -> String {
     }
     let most = cells.iter().filter(|c| c.2 == high.2).count();
     if most > 1 {
-        return format!(
-            "highest {} in {} of {} cells",
-            value(high.2),
-            group_thousands(&most.to_string()),
-            group_thousands(&cells.len().to_string())
-        );
+        // Of many cells that share it none is worth a word.
+        let held: Vec<String> = cells.iter().filter(|c| c.2 == high.2).map(|&c| at(c)).collect();
+        return match &held[..] {
+            [a, b] => format!("{a} and {b} are highest at {}", value(high.2)),
+            _ => String::new(),
+        };
     }
-    let top = format!("highest {} at {}", value(high.2), at(high));
+    let top = format!("{} is highest at {}", at(high), value(high.2));
     let lowest = cells.iter().filter(|c| c.2 == low.2).count();
     if lowest == 1 {
-        format!("{top}; lowest {} at {}", value(low.2), at(low))
+        format!("{top}; {} is lowest at {}", at(low), value(low.2))
     } else if low.2 == 0.0 {
         format!(
             "{top}; {} of {} cells are 0",

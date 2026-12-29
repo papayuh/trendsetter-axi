@@ -30,7 +30,7 @@ pub(super) fn wanted(table: &Table, spec: &LineSpec, opts: &Options) -> Result<b
     if opts.overlay {
         return Ok(false);
     }
-    let one_scale = opts.index || opts.since.is_some() || opts.level.is_some();
+    let one_scale = opts.index || opts.since.is_some() || opts.level.is_some() || opts.diagonal;
     let other = opts.log || opts.versus || opts.cumulative || opts.pooled || opts.rows.is_some() || opts.live;
     if spec.ys.len() < 2 || spec.by.is_some() || spec.auto_ys || one_scale || other {
         return Ok(false);
@@ -175,8 +175,8 @@ pub(super) fn draw(table: &Table, spec: &LineSpec, opts: &Options) -> Result<Fra
         line::draw_panel(table, &one_column(spec, y), &own)
     };
     // Once freely, to learn what room each needs; then all alike.
-    let free = Panel { rows, left: 0, cells: 0, x: (0.0, 0.0) };
-    let mut common = Panel { rows, left: 0, cells: usize::MAX, x: (f64::INFINITY, f64::NEG_INFINITY) };
+    let free = Panel { rows, left: 0, cells: 0, x: (0.0, 0.0), y: None };
+    let mut common = Panel { rows, left: 0, cells: usize::MAX, x: (f64::INFINITY, f64::NEG_INFINITY), y: None };
     let mut end = usize::MAX;
     for &y in &spec.ys {
         let frame = drawn(free, y)?;

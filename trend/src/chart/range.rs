@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use super::bar::{name_of, plain_notes, stat, value_labels};
 use super::board::{Column, Key, Plan, Reach, Span};
 use super::hist::percentile;
-use super::{fold, order, rows, words, End, Options};
+use super::{fold, order, rows, share, words, End, Options};
 use crate::summary::{holders, sharers};
 use crate::canvas::Role;
 use crate::data::{Table, Value};
@@ -775,7 +775,7 @@ fn draw(mut data: Data, given: bool, opts: &Options) -> (Frame, RangeMeta) {
     let (low, high) = values().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
         (a.min(v), b.max(v))
     });
-    let log = low > 0.0 && !opts.linear && (opts.log || high / low >= LOG_FROM);
+    let log = low > 0.0 && !opts.linear && (opts.log || (high / low >= LOG_FROM && !share::is(low, high)));
     if opts.log && !log {
         notes.push("not on a log scale: some values are zero or below".to_string());
     }

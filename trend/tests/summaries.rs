@@ -54,7 +54,7 @@ fn line_one_series() {
         (&[5.0, 9.0, 5.0], "v ranged from 5.0 to 9.0"),
         (&[5.0, 1.0, 5.0], "v ranged from 1.0 to 5.0"),
         // Went somewhere: a move of half the range or more.
-        (&[0.0, 10.0, 5.0], "v rose from 0.0 to 5.0; high 10.0 at @1"),
+        (&[0.0, 10.0, 5.0], "v rose from 0.0 to 5.0; it peaked at 10.0 at @1"),
         (&[5.0, 5.0, 40.0, 5.0, 6.0], "v rose from 5.0 to 40.0 at @2, then fell to 6.0"),
         (&[5.0, 5.0, 5.0, 9.0, 5.0], "v rose from 5.0 to 9.0 at @3, then fell to 5.0"),
         (
@@ -62,10 +62,10 @@ fn line_one_series() {
             "v ranged from 0.0 to 40.0, with no clear trend",
         ),
         (&[4.0, 1.0, 9.0, 2.0, 8.0, 3.0, 7.0, 1.5], "v ranged from 1.0 to 9.0, with no clear trend"),
-        (&[10.0, 30.0, 9.0, 20.0], "v high 30.0 at @1, low 9.0 at @2"),
+        (&[10.0, 30.0, 9.0, 20.0], "v peaked at 30.0 at @1, with a low of 9.0 at @2"),
         // Both extremes beside the ends: both said.
-        (&[10.0, 21.0, 2.0, 20.0], "v rose 100% from 10.0 to 20.0; high 21.0 at @1, low 2.0 at @2"),
-        (&[10.0, 30.0, 0.0, 20.0], "v high 30.0 at @1, low 0.0 at @2"),
+        (&[10.0, 21.0, 2.0, 20.0], "v rose 100% from 10.0 to 20.0; it peaked at 21.0 at @1, with a low of 2.0 at @2"),
+        (&[10.0, 30.0, 0.0, 20.0], "v peaked at 30.0 at @1, with a low of 0.0 at @2"),
         (&[3.0, 3.0, 3.0], "v is flat at 3.0"),
         (&[3.0], "v: one value, 3.0 at @0"),
         (&[], ""),
@@ -236,20 +236,20 @@ fn histogram_scatter_heat() {
 
     let c = |cells: &[(&str, &str, f64)]| heat(cells, &FMT);
     assert_eq!(c(&[]), "");
-    assert_eq!(c(&[("m", "9", 1.0)]), "highest 1.0 at m, 9");
+    assert_eq!(c(&[("m", "9", 1.0)]), "m, 9 is 1.0");
     assert_eq!(c(&[("m", "9", 1.0), ("t", "9", 1.0)]), "every cell is 1.0");
     assert_eq!(
         c(&[("m", "9", 1.0), ("t", "9", 7.0), ("w", "10", -1.0)]),
-        "highest 7.0 at t, 9; lowest -1.0 at w, 10"
+        "t, 9 is highest at 7.0; w, 10 is lowest at -1.0"
     );
     // A lowest value several cells hold is not placed; zeros are counted.
     assert_eq!(
         c(&[("m", "9", 0.0), ("t", "9", 7.0), ("w", "10", 0.0)]),
-        "highest 7.0 at t, 9; 2 of 3 cells are 0"
+        "t, 9 is highest at 7.0; 2 of 3 cells are 0"
     );
     assert_eq!(
         c(&[("m", "9", 2.0), ("t", "9", 7.0), ("w", "10", 2.0)]),
-        "highest 7.0 at t, 9"
+        "t, 9 is highest at 7.0"
     );
 }
 
@@ -353,14 +353,14 @@ fn check_move(ys: &[f64], text: &str, rest: &str) {
         check_change(how.trim(), first, last);
     }
     // Each extreme that lies beyond both ends, the high first.
-    let want: Vec<String> = [("high", max, max > first && max > last), ("low", min, min < first && min < last)]
-        .iter()
-        .filter(|e| e.2)
-        .map(|&(word, v, _)| format!("{word} {}", end(ys, v)))
-        .collect();
+    let want = match (max > first && max > last, min < first && min < last) {
+        (true, true) => format!("it peaked at {}, with a low of {}", end(ys, max), end(ys, min)),
+        (true, false) => format!("it peaked at {}", end(ys, max)),
+        (false, true) => format!("its low was {}", end(ys, min)),
+        (false, false) => String::new(),
+    };
     let got = extreme.map(|e| e.replace('−', "-"));
-    let between = if held(ys, min) > 1 || held(ys, max) > 1 { "; " } else { ", " };
-    assert_eq!(got, (!want.is_empty()).then(|| want.join(between)), "{text}");
+    assert_eq!(got, (!want.is_empty()).then_some(want), "{text}");
 }
 
 fn held(ys: &[f64], v: f64) -> usize {
@@ -386,8 +386,7 @@ fn check_range(ys: &[f64], text: &str, rest: &str) {
     let want = if at(min) <= at(max) && !tied {
         format!("ranged from {min:?} at @{} to {max:?} at @{}", at(min), at(max))
     } else {
-        let between = if tied { "; " } else { ", " };
-        format!("high {}{between}low {}", end(ys, max), end(ys, min))
+        format!("peaked at {}, with a low of {}", end(ys, max), end(ys, min))
     };
     let rest = rest.replace('−', "-");
     // The bare range, where a time of either end would say nothing.
@@ -396,7 +395,7 @@ fn check_range(ys: &[f64], text: &str, rest: &str) {
         assert_eq!((number(low), number(high)), (min, max), "{text}");
         return;
     }
-    if let Some((often, other)) = rest.strip_prefix("at ").and_then(|r| r.split_once(" values, else at ")) {
+    if let Some((often, other)) = rest.strip_prefix("is ").and_then(|r| r.strip_suffix(" in the rest")).and_then(|r| r.split_once(" values and ")) {
         let (v, count) = often.split_once(" in ").unwrap();
         assert_eq!(count, format!("{} of {}", held(ys, number(v)), ys.len()), "{text}");
         assert!(ys.iter().all(|&y| y == number(v) || y == number(other)), "{text}");
@@ -461,7 +460,7 @@ fn the_peak_of_several_series_is_named_with_when() {
     let text = many(&[("a", &[1.0, 9.0]), ("b", &[20.0, 5.0]), ("c", &[1.0, 2.0])]);
     assert_eq!(text, "a ends highest at 9.0, c lowest at 2.0; peak 20.0 (b) at @0");
     // The series that fell most comes before the peak of another.
-    let text = many(&[("a", &[8.0, 9.0]), ("b", &[20.0, 5.0]), ("c", &[40.0, 1.0, 2.0])]);
+    let text = many(&[("a", &[8.0, 8.5, 9.0]), ("b", &[20.0, 10.0, 5.0]), ("c", &[40.0, 1.0, 2.0])]);
     assert_eq!(
         text,
         "a ends highest at 9.0, c lowest at 2.0; c fell most, from 40.0 to 2.0; peak 40.0 (c) at @0"
@@ -475,7 +474,7 @@ fn the_peak_of_several_series_is_named_with_when() {
 fn only_a_series_that_went_somewhere_rose_most() {
     // `a` moved 30, ten times as far as `b`, but that is less than half of its
     // range of 90: noise and a spike. The peak is what is left to say.
-    let text = many(&[("a", &[50.0, 100.0, 10.0, 80.0]), ("b", &[1.0, 4.0])]);
+    let text = many(&[("a", &[50.0, 100.0, 10.0, 80.0]), ("b", &[1.0, 2.0, 3.0, 4.0])]);
     assert_eq!(text, "a ends 76.0 above b: 80.0 against 4.0; peak 100.0 (a) at @1");
     // Exactly half of the range is enough.
     let text = many(&[("a", &[40.0, 100.0, 10.0, 85.0]), ("b", &[2.0, 4.0])]);
@@ -581,9 +580,11 @@ fn comparisons_hold() {
         let mut rng = Rng::new(seed);
         let k = rng.between(2, 6);
         let names: Vec<String> = (0..k).map(|i| format!("s{i}")).collect();
+        // Half of the sets have lines that stop at different places.
+        let together = rng.chance(0.5).then(|| rng.between(1, 6));
         let all: Vec<Vec<f64>> = (0..k)
             .map(|_| {
-                let n = rng.between(1, 6);
+                let n = together.unwrap_or_else(|| rng.between(1, 6));
                 values(&mut rng, n)
             })
             .collect();
@@ -594,8 +595,27 @@ fn comparisons_hold() {
             .collect();
         let full = many(&series);
         let said = full.clone();
+        // Lines that stop at different places are not ranked by their ends.
+        if full.is_empty() {
+            assert!(all.iter().any(|v| v.len() != all[0].len()), "{all:?}");
+            continue;
+        }
+        if let Some(rest) = full.strip_prefix("widest apart at @") {
+            let at: usize = rest.split(':').next().unwrap().parse().unwrap();
+            // Two lines that vary are told without the flat ones beside them.
+            let vary: Vec<&Vec<f64>> = all.iter().filter(|v| v.windows(2).any(|w| w[0] != w[1])).collect();
+            let told = if vary.len() == 2 { vary } else { all.iter().collect() };
+            let spread = |at: usize| {
+                let row: Vec<f64> = told.iter().map(|v| v[at]).collect();
+                row.iter().copied().fold(f64::NEG_INFINITY, f64::max) - row.iter().copied().fold(f64::INFINITY, f64::min)
+            };
+            let last = told[0].len() - 1;
+            assert!((0..=last).all(|i| spread(i) <= spread(at)) && spread(last) < spread(at) / 2.0, "{full}: {all:?}");
+            continue;
+        }
         // One event leads instead of the ranking.
-        if full.contains(" peaked at ") || full.contains(" dropped to ") {
+        let alone = full.contains("; it peaked at ") || full.contains(", with a low of ");
+        if full.contains(" peaked at ") && !alone || full.contains(" dropped to ") {
             check_event(&all, &full);
             continue;
         }
@@ -654,6 +674,7 @@ fn comparisons_hold() {
         }
         // Among three or more a flat one may be the highest or the lowest.
         let kept: Vec<usize> = if kept.len() > 2 { (0..k).collect() } else { kept };
+        assert!(kept.iter().all(|&i| all[i].len() == all[kept[0]].len()), "{said}: {all:?}");
         let k = kept.len();
         let end = |name: &str| *all[number(&name[1..]) as usize].last().unwrap();
         let ends: Vec<f64> = kept.iter().map(|&i| all[i][all[i].len() - 1]).collect();
@@ -794,37 +815,29 @@ fn bar_histogram_heat_claims_hold() {
         let text = heat(&cells, &FMT);
         if let Some(v) = text.strip_prefix("every cell is ") {
             assert!(min == max && number(v) == max, "{text}");
+        } else if text.is_empty() {
+            assert!(ys.iter().filter(|&&v| v == max).count() > 2, "{text}");
+        } else if let Some((names, v)) = text.split_once(" are highest at ") {
+            assert_eq!((number(v), names.split(" and ").count()), (max, 2), "{text}");
+            assert_eq!(ys.iter().filter(|&&v| v == max).count(), 2, "{text}");
+            assert!(names.replace(", c", "").split(" and ").all(|n| of(n) == max), "{text}");
         } else {
             let text = text.replace(", c", "");
             let (top, rest) = match text.split_once("; ") {
                 Some((top, rest)) => (top, Some(rest)),
                 None => (text.as_str(), None),
             };
-            let cell = |part: &str| {
-                let (v, name) = part.split_once(" at ").unwrap();
+            let cell = |part: &str, word: &str| {
+                let (name, v) = part.split_once(word).expect(part);
                 assert_eq!(of(name), number(v), "{part}");
                 number(v)
             };
-            let high = top.strip_prefix("highest ").unwrap();
-            match high.split_once(" in ") {
-                Some((v, cells)) => {
-                    let held = ys.iter().filter(|&&v| v == max).count();
-                    assert_eq!((number(v), cells), (max, format!("{held} of {n} cells").as_str()), "{text}");
-                }
-                None => assert_eq!(cell(high), max, "{text}"),
-            }
+            assert_eq!(cell(top, if n == 1 { " is " } else { " is highest at " }), max, "{text}");
             let lowest = ys.iter().filter(|&&v| v == min).count();
             if lowest == 1 {
-                if high.contains(" in ") && rest.is_none() {
-                    continue;
-                }
-                let rest = rest.and_then(|r| r.strip_prefix("lowest ")).expect(&text);
-                assert_eq!(cell(rest), min, "{text}");
+                assert_eq!(cell(rest.expect(&text), " is lowest at "), min, "{text}");
             } else if min == 0.0 {
                 let want = format!("{lowest} of {n} cells are 0");
-                if high.contains(" in ") && rest.is_none() {
-                    continue;
-                }
                 assert_eq!(rest, Some(want.as_str()), "{text}");
             } else {
                 assert_eq!(rest, None, "{text}");

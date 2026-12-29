@@ -32,16 +32,16 @@ fn spaced_column_hints_are_quoted_and_auto_kind_hint_is_runnable() {
     assert_eq!(code, 2);
     assert!(err.contains("did you mean -y sales?"), "plain name should not be quoted:\n{err}");
 
-    // All-text CSV suggests a runnable `trend bar ... -x a` command instead of impossible `trend line`.
+    // All-text CSV is shown as a whole and suggests a runnable `trend bar ... -x a` command instead of impossible `trend line`.
     let all_text = "team,status\nalpha,ok\nbeta,fail\n";
-    let (code, _, err) = run_csv(&[], all_text);
-    assert_eq!(code, 2);
-    assert!(err.contains("trend bar") && err.contains("-x team"), "expected runnable bar hint:\n{err}");
-    assert!(!err.contains("trend line FILE"), "should not suggest impossible line placeholder:\n{err}");
+    let (code, out, err) = run_csv(&[], all_text);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("trend bar -x team"), "expected runnable bar hint:\n{out}");
+    assert!(!out.contains("trend line"), "should not suggest impossible line placeholder:\n{out}");
 
-    // Two-text + one-number CSV suggests a runnable `trend bar ... -x ... -y ...` command.
+    // Two-text + one-number CSV suggests runnable commands with both columns.
     let two_text = "region,team,sales\nnorth,a,10\nsouth,b,20\n";
-    let (code, _, err) = run_csv(&[], two_text);
-    assert_eq!(code, 2);
-    assert!(err.contains("trend bar") && err.contains("-x region") && err.contains("-y sales"), "{err}");
+    let (code, out, err) = run_csv(&[], two_text);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("trend box -x region -y sales") && out.contains("trend bar -x region"), "{out}");
 }

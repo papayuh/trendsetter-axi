@@ -22,6 +22,9 @@ fn months_on(d: DateTime, months: i64) -> i64 {
 
 fn span(text: &str) -> Option<Span> {
     let text = text.trim();
+    if let Some((start, end, naive)) = super::moments::asked(text) {
+        return Some(Span { start, end, naive });
+    }
     if text.len() == 4 && text.bytes().all(|b| b.is_ascii_digit()) {
         let year: i64 = text.parse().ok().filter(|&y| y > 0)?;
         let start = DateTime::date(year, 1, 1).to_ms();
@@ -73,6 +76,32 @@ fn runs(table: &Table, x: usize) -> Option<(String, String)> {
     Some((text(low), text(high)))
 }
 
+/// The rows of a column of times that a value of `--where` means, written as
+/// the file writes them or shorter: `2007`, `2007-03`, `20070301`. Empty where
+/// it is no time.
+pub fn moments(table: &Table, x: usize, text: &str) -> Result<Vec<bool>> {
+    let column = &table.columns[x];
+    let within = |s: Span| -> Vec<bool> {
+        column.values.iter().map(|v| matches!(*v, Value::Time { ms, .. } if ms >= s.start && ms < s.end)).collect()
+    };
+    if let Some(s) = span(text) {
+        return Ok(within(s));
+    }
+    // `03/04/2026`: the file's own order is the one that finds rows.
+    let day = |day_first| {
+        let stamp = parse_time(text, day_first)?;
+        let length = if text.contains(':') { 60_000 } else { 86_400_000 };
+        Some(within(Span { start: stamp.ms, end: stamp.ms + length, naive: stamp.naive }))
+    };
+    let (a, b) = (day(false).unwrap_or_default(), day(true).unwrap_or_default());
+    match (a.contains(&true), b.contains(&true)) {
+        (true, true) if a != b => Err(Error::new(format!("{text} could be month/day or day/month"))
+            .hint(format!("write it as {}=2026-03-31", column.name))),
+        (_, true) => Ok(b),
+        _ => Ok(a),
+    }
+}
+
 fn asked(from: Option<&str>, to: Option<&str>) -> String {
     match (from, to) {
         (Some(a), Some(b)) => format!("from {a} to {b}"),
@@ -99,6 +128,56 @@ pub fn last_by(table: &Table, x: usize, text: &str, zone: &Zone) -> Result<Optio
         _ => None,
     };
     Ok(values.filter_map(at).max_by(f64::total_cmp))
+}
+
+/// The rows a bound of `--where` keeps: `sign` is `>=`, `<=`, `>` or `<`. A
+/// time given to the day means all of it, as `--from` and `--to` read it. Rows
+/// with no value are on neither side.
+pub fn bound(table: &Table, x: usize, sign: &str, text: &str, zone: &Zone) -> Result<Vec<bool>> {
+    let column = &table.columns[x];
+    let name = &column.name;
+    // Past an end is not up to it: `>` is all but `<=`.
+    let (upper, not) = match sign {
+        ">=" => (false, false),
+        "<=" => (true, false),
+        ">" => (true, true),
+        _ => (false, true),
+    };
+    let kept = |inside: bool| inside != not;
+    match column.kind {
+        Kind::Text => Err(Error::new(format!("--where {name}{sign}{text}: '{name}' is text"))
+            .hint(format!("{sign} compares numbers and times; for text use {name}=VALUE"))),
+        Kind::Number => {
+            let limit = parse_number(text).map(|n| n.0).ok_or_else(|| {
+                Error::new(format!("cannot read '{text}' as a number"))
+                    .hint(format!("'{name}' holds numbers; write it like {name}{sign}2.5"))
+            })?;
+            let side = |v: &Value| match v {
+                Value::Num(v) => kept(if upper { *v <= limit } else { *v >= limit }),
+                _ => false,
+            };
+            Ok(column.values.iter().map(side).collect())
+        }
+        Kind::Time => {
+            let limit = span(text).ok_or_else(|| {
+                Error::new(format!("cannot read '{text}' as a time"))
+                    .hint(format!("write it like {name}{sign}1950-03-01"))
+            })?;
+            let side = |v: &Value| match *v {
+                Value::Time { ms, naive, .. } => {
+                    let at = if limit.naive && !naive { zone.wall_ms(ms) } else { ms };
+                    kept(if upper { at < limit.end } else { at >= limit.start })
+                }
+                _ => false,
+            };
+            Ok(column.values.iter().map(side).collect())
+        }
+    }
+}
+
+/// The first and last value of a column, as they are best written.
+pub fn ends(table: &Table, x: usize) -> Option<(String, String)> {
+    runs(table, x)
 }
 
 pub fn keep_between(
@@ -181,7 +260,7 @@ pub fn keep_between(
     let kept: Vec<usize> = (0..total).filter(|&row| keep[row]).collect();
     let range = asked(from, to);
     if kept.is_empty() {
-        let mut e = Error::new(format!("no row {range}"));
+        let mut e = Error::new(format!("no row where {name} is {range}"));
         if let Some((a, b)) = runs(table, x) {
             e = e.hint(format!("{name} runs from {a} to {b}"));
         }
@@ -197,6 +276,7 @@ pub fn keep_between(
         table.lines = kept.iter().map(|&row| table.lines[row]).collect();
     }
     table.row_count = kept.len();
-    table.notes.push(format!("rows {range} only: {} of {total}", kept.len()));
+    let count = |n: usize| crate::num::group_thousands(&n.to_string());
+    table.notes.push(format!("{} {range} only: {} of {} rows", name.replace('_', " "), count(kept.len()), count(total)));
     Ok(())
 }

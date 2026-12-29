@@ -15,6 +15,9 @@ struct Palette {
     ground: u8,
     /// Behind the plot.
     panel: u8,
+    /// The panel as ink, under a shape that hangs. Apple Terminal paints a
+    /// background a little see-through and ink not: this is between the two.
+    panel_ink: u8,
     rule: u8,
     zero_rule: u8,
     text: u8,
@@ -30,6 +33,9 @@ struct Palette {
     /// behind a line of means.
     faint: [u8; SERIES_HUES],
     faint_overflow: u8,
+    /// The hues again, quieter: the lines beside the one that is lit. They have
+    /// names and values, so each can be read on the ground and the panel.
+    dim: [u8; SERIES_HUES],
     /// The one tone of an area and of histogram columns.
     area: u8,
     /// The bars beside the one that is lit.
@@ -44,16 +50,18 @@ struct Palette {
 const EMBER: Palette = Palette {
     ground: 234,
     panel: 235,
+    panel_ink: 236,
     rule: 238,
     zero_rule: 244,
-    text: 245,
-    quiet: 242,
+    text: 247,
+    quiet: 247,
     title: 255,
     summary: 250,
     series: [214, 110, 150, 175, 146, 80, 142, 217],
-    overflow: 242,
+    overflow: 247,
     faint: [94, 60, 65, 132, 97, 30, 58, 95],
     faint_overflow: 238,
+    dim: [172, 69, 71, 139, 104, 37, 106, 174],
     area: 179,
     rest: 137,
     mark: 231,
@@ -64,18 +72,20 @@ const EMBER: Palette = Palette {
 const INK: Palette = Palette {
     ground: 235,
     panel: 236,
+    panel_ink: 237,
     rule: 239,
     zero_rule: 245,
-    text: 245,
-    quiet: 242,
+    text: 247,
+    quiet: 247,
     title: 253,
     summary: 250,
-    series: [253, 110, 180, 108, 139, 174, 151, 182],
-    overflow: 241,
+    series: [253, 110, 180, 108, 176, 174, 151, 182],
+    overflow: 247,
     faint: [243, 60, 94, 65, 96, 131, 66, 95],
     faint_overflow: 238,
-    area: 246,
-    rest: 242,
+    dim: [247, 74, 173, 71, 140, 174, 72, 175],
+    area: 248,
+    rest: 247,
     mark: 215,
     density: &DENSITY_QUIET,
     light: false,
@@ -84,19 +94,21 @@ const INK: Palette = Palette {
 const PAPER: Palette = Palette {
     ground: 255,
     panel: 254,
+    panel_ink: 253,
     rule: 251,
     zero_rule: 245,
-    text: 243,
-    quiet: 247,
+    text: 241,
+    quiet: 241,
     title: 235,
     summary: 238,
-    series: [236, 167, 67, 136, 97, 30, 22, 25],
-    overflow: 248,
+    series: [236, 124, 25, 94, 92, 23, 22, 126],
+    overflow: 241,
     faint: [245, 174, 110, 178, 140, 73, 108, 111],
     faint_overflow: 251,
-    area: 67,
-    rest: 110,
-    mark: 160,
+    dim: [240, 125, 26, 94, 93, 24, 58, 127],
+    area: 25,
+    rest: 25,
+    mark: 124,
     density: &DENSITY_LIGHT,
     light: true,
 };
@@ -108,10 +120,10 @@ pub const HEAT_DARK: [u8; 9] = [52, 88, 124, 160, 202, 208, 214, 220, 228];
 pub const HEAT_LIGHT: [u8; 9] = [230, 222, 214, 208, 202, 160, 124, 88, 52];
 /// Scatter cells by how many points they hold, fewest first: more points
 /// stand out more from the ground.
-pub const DENSITY_DARK: [u8; 4] = [130, 172, 214, 220];
-pub const DENSITY_LIGHT: [u8; 4] = [214, 172, 130, 94];
+pub const DENSITY_DARK: [u8; 4] = [172, 208, 214, 220];
+pub const DENSITY_LIGHT: [u8; 4] = [94, 124, 88, 52];
 /// The quiet theme's: greys, dim to white.
-pub const DENSITY_QUIET: [u8; 4] = [244, 248, 252, 231];
+pub const DENSITY_QUIET: [u8; 4] = [247, 250, 253, 231];
 /// For values of both signs: nine steps of blue, a neutral middle for zero,
 /// and the nine of the sequential ramp.
 pub const DIVERGING_DARK: [u8; 19] = [
@@ -131,6 +143,8 @@ pub enum Tone {
     Ground,
     /// Behind the plot.
     Panel,
+    /// The panel drawn as ink.
+    PanelInk,
     Rule,
     ZeroRule,
     /// Quiet text: subtitle, ticks, notes.
@@ -144,6 +158,8 @@ pub enum Tone {
     Series(usize),
     /// A single value of a series whose line shows means.
     Faint(usize),
+    /// A line beside the one that is lit: its own hue, quieter.
+    Dim(usize),
     /// A lone series' area and its label, and histogram columns.
     Area,
     /// Bars and columns beside the one that is lit: quieter, so that the eye
@@ -154,6 +170,8 @@ pub enum Tone {
     /// Level on the heat ramp; `true` is the diverging one.
     Heat(u8, bool),
     Density(u8),
+    /// One colour whatever the theme says: a tone lifted off its ground.
+    Exact(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,6 +240,7 @@ impl Theme {
         match tone {
             Tone::Ground => palette.ground,
             Tone::Panel => palette.panel,
+            Tone::PanelInk => palette.panel_ink,
             Tone::Rule => palette.rule,
             Tone::ZeroRule => palette.zero_rule,
             Tone::Text => palette.text,
@@ -230,6 +249,7 @@ impl Theme {
             Tone::Summary => palette.summary,
             Tone::Series(s) => self.series(s),
             Tone::Faint(s) => self.faint(s),
+            Tone::Dim(s) => palette.dim.get(s).copied().unwrap_or(palette.quiet),
             Tone::Area => palette.area,
             Tone::Rest => palette.rest,
             Tone::Mark => palette.mark,
@@ -238,6 +258,7 @@ impl Theme {
                 let ramp = palette.density;
                 ramp[usize::from(tone).min(ramp.len() - 1)]
             }
+            Tone::Exact(index) => index,
         }
     }
 
@@ -379,6 +400,34 @@ mod ramp_tests {
             assert_eq!(all.len(), 8);
             let least = closest(&all[..6]).min(0.06);
             assert!(closest(&all) >= least, "{theme:?}: {} < {least}", closest(&all));
+        }
+    }
+
+    /// Lines, labels, words, bars and dots: whatever a reader has to see to know
+    /// what the chart says. Rules of the grid and single values behind a line of
+    /// means are not among them.
+    #[test]
+    fn whatever_carries_meaning_can_be_read_on_both_backgrounds() {
+        let contrast = |a: u8, b: u8| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for theme in [Theme::Ember, Theme::Ink, Theme::Paper] {
+            let each = (0..=SERIES_HUES).flat_map(|i| [Tone::Series(i), Tone::Dim(i)]);
+            let shades = (0..4).map(Tone::Density);
+            let words = [Tone::Text, Tone::Quiet, Tone::Title, Tone::Summary, Tone::Area, Tone::Rest, Tone::Mark];
+            for tone in each.chain(shades).chain(words) {
+                for ground in [Tone::Ground, Tone::Panel] {
+                    let found = contrast(theme.tone(tone), theme.tone(ground));
+                    assert!(found >= 4.5, "{theme:?}: {tone:?} on {ground:?} is {found:.2} to 1");
+                }
+            }
+            // The lit line stands out from those beside it.
+            let lit = contrast(theme.series(0), theme.tone(Tone::Panel));
+            for i in 1..SERIES_HUES {
+                let beside = contrast(theme.tone(Tone::Dim(i)), theme.tone(Tone::Panel));
+                assert!(lit >= 1.35 * beside, "{theme:?}: {i}: {lit:.2} beside {beside:.2}");
+            }
         }
     }
 

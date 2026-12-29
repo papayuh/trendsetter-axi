@@ -49,9 +49,9 @@ fn a_calm_series_of_many_values_is_on_its_line() {
 #[test]
 fn several_turns_are_told_as_a_path_and_marked() {
     let data = csv("x,v", 101, &legs(&[(0, 100.0), (20, 20.0), (60, 180.0), (80, 90.0), (100, 140.0)]));
-    let out = line("path", &data, &["-w", "116"]);
+    let out = line("path", &data, &["--auto", "-w", "116"]);
     let said = flat(&out);
-    assert!(said.contains("from 100 at 0 down to 20 at 20, up to 180 at 60, down to 90 at 80, ends at 140"), "{out}");
+    assert!(said.contains("fell from 100 at 0 to 20 at 20, rose to 180 at 60 and ended at 140"), "{out}");
     for label in ["20", "180", "90"] {
         assert!(out.lines().any(|l| l.split_whitespace().any(|w| w == label)), "{label}\n{out}");
     }
@@ -62,14 +62,14 @@ fn small_swings_and_one_rise_are_no_path() {
     // Swings of a tenth of the range on a long rise.
     let wiggle = csv("x,v", 100, &|i| format!("{}", i * 2 + if i % 20 < 10 { 0 } else { 8 }));
     let out = line("wiggle", &wiggle, &["-w", "116"]);
-    assert!(!flat(&out).contains(", ends at"), "{out}");
+    assert!(!flat(&out).contains(" and ended at"), "{out}");
     let rise = csv("x,v", 100, &|i| format!("{}", 10 + i));
     let out = line("rise", &rise, &["-w", "80"]);
     assert!(flat(&out).contains("v rose"), "{out}");
 }
 
 #[test]
-fn past_five_turns_the_largest_are_named_among_others() {
+fn past_two_turns_the_largest_are_named() {
     // Uneven legs, so that no cycle is found.
     let corners = [
         (0, 10.0), (13, 100.0), (50, 20.0), (61, 130.0), (104, 15.0), (112, 90.0), (140, 30.0),
@@ -80,8 +80,8 @@ fn past_five_turns_the_largest_are_named_among_others() {
     let body: String =
         (0..231).map(|i| format!("{},{}\n", i + 7 * usize::from(i > 70), value(i))).collect();
     let data = format!("x,v\n{body}");
-    let out = line("many", &data, &["-w", "200"]);
-    assert!(flat(&out).contains("among other turns, ends at"), "{out}");
+    let out = line("many", &data, &["--auto", "-w", "200"]);
+    assert!(flat(&out).contains("fell to 15 at 111 and ended at 120"), "{out}");
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn a_dip_on_the_way_is_not_added_to_the_ends() {
         let dip = if i < 15 { 100 - 2 * i } else { 72 + i - 14 };
         format!("{},{dip},{}", 200 + i, 300 + i)
     });
-    let out = line("dip", &data, &["-w", "116", "-y", "a,b,c", "--unit", "people"]);
+    let out = line("dip", &data, &["--auto", "-w", "116", "-y", "a,b,c", "--unit", "people"]);
     let said = flat(&out);
     assert!(said.contains("c ends highest at 329, b lowest at 87") && !said.contains("on the way"), "{out}");
 }
@@ -134,7 +134,7 @@ fn a_dip_on_the_way_is_not_added_to_the_ends() {
 #[test]
 fn a_word_for_the_unit_follows_the_value_and_the_name_is_left_out() {
     let data = csv("x,open_tickets", 12, &|i| format!("{}", 50 + i));
-    let out = line("unit", &data, &["-w", "116", "--unit", "tickets"]);
+    let out = line("unit", &data, &["--auto", "-w", "116", "--unit", "tickets"]);
     let said = flat(&out);
     assert!(said.contains("rose 22% from 50 to 61"), "{out}");
     assert!(!said.contains("open_tickets rose"), "{out}");
@@ -185,9 +185,9 @@ fn the_leader_asked_for_is_told_first() {
     for (args, want) in [
         (["--lead", "lowest"], "a ends lowest at 21, c highest at 122"),
         (["--lead", "highest"], "c ends highest at 122, a lowest at 21"),
-        (["--better", "lower"], "a ends lowest at 21, c highest at 122"),
+        (["--better", "lower"], "a rose from 10 to 21: worse"),
     ] {
-        let args = [&["-w", "116", "-y", "a,b,c"][..], &args[..]].concat();
+        let args = [&["--auto", "-w", "116", "-y", "a,b,c"][..], &args[..]].concat();
         let out = line("lead", &data, &args);
         assert!(flat(&out).contains(want), "{args:?}\n{out}");
     }
@@ -291,7 +291,7 @@ fn a_step_under_a_weekly_pattern_is_found_and_dated() {
     let (mut found, mut near) = (0, 0);
     for seed in 0..100 {
         let at = 50 + (seed as usize * 7) % 30;
-        let out = line("step", &weekly_days(seed, at, 1.5 * SPREAD), &["-w", "116"]);
+        let out = line("step", &weekly_days(seed, at, 1.5 * SPREAD), &["--auto", "-w", "116"]);
         let said = flat(&out);
         if said.contains("signups dropped from about ") {
             found += 1;
@@ -321,10 +321,10 @@ fn a_weekly_pattern_with_noise_is_no_step() {
 #[test]
 fn a_jumpy_series_is_drawn_as_period_means_over_its_values() {
     let data = weekly_days(3, 60, 40.0);
-    let out = line("means", &data, &["-w", "76"]);
+    let out = line("means", &data, &["--auto", "-w", "76"]);
     assert!(flat(&out).contains("mean of each week · dots are the single days"), "{out}");
     assert!(out.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "{out}");
-    let out = line("raw", &data, &["-w", "76", "--raw"]);
+    let out = line("raw", &data, &["--auto", "-w", "76", "--raw"]);
     assert!(!flat(&out).contains("mean of each"), "{out}");
 }
 
@@ -349,9 +349,9 @@ fn a_few_notes_of_a_mostly_empty_column_are_marks() {
             _ => format!("{l},\n"),
         })
         .collect();
-    let out = line("notes", &data, &["-w", "116"]);
+    let out = line("notes", &data, &["--auto", "-w", "116"]);
     assert!(out.contains("new page") && out.contains("marks: the notes column"), "{out}");
-    let out = line("nonotes", &data, &["-w", "116", "--mark", "none"]);
+    let out = line("nonotes", &data, &["--auto", "-w", "116", "--mark", "none"]);
     assert!(!out.contains("new page"), "{out}");
 }
 
@@ -522,7 +522,7 @@ fn means_jump_at_a_dated_step_and_never_ramp_across_it() {
         })
         .collect();
     for width in ["76", "116"] {
-        let out = line("jump", &data, &["-w", width]);
+        let out = line("jump", &data, &["--auto", "-w", width]);
         assert!(out.contains("mean of each week"), "{out}");
         // Between the two levels the line stands in one column only.
         let mut columns = std::collections::BTreeSet::new();
@@ -552,14 +552,14 @@ fn notes_come_from_a_column_of_notes_and_three_are_drawn() {
             })
             .collect()
     };
-    let out = line("five", &with("Notes", "campaign"), &["-w", "116"]);
+    let out = line("five", &with("Notes", "campaign"), &["--auto", "-w", "116"]);
     assert_eq!(out.matches("campaign ").count(), 3, "{out}");
     assert!(out.contains("3 more in the Notes column"), "{out}");
     // Flags, codes and one letter are no notes.
     for (name, note) in [("flag", "campaign"), ("status", "campaign"), ("notes", "p")] {
         let data = with(name, note).replace("p 0\n", "p\n").replace("p 1\n", "p\n").replace("p 2\n", "p\n")
             .replace("p 3\n", "p\n").replace("p 4\n", "p\n").replace("p 5\n", "p\n");
-        let out = line("flags", &data, &["-w", "116"]);
+        let out = line("flags", &data, &["--auto", "-w", "116"]);
         assert!(!out.contains("column"), "{out}");
     }
 }
@@ -593,7 +593,7 @@ fn every_series_a_sentence_of_changes_names_has_a_colour_of_its_own() {
 
 #[test]
 fn a_rate_is_said_once_and_a_total_has_no_period() {
-    let out = line("rate", &weekly_days(1, 60, 60.0), &["-w", "116", "--unit", "signups a day"]);
+    let out = line("rate", &weekly_days(1, 60, 60.0), &["--auto", "-w", "116", "--unit", "signups a day"]);
     let said = flat(&out);
     assert_eq!(said.matches("signups a day").count(), 1, "{out}");
     assert!(said.contains(" to about ") && !said.contains("a day a day"), "{out}");
@@ -608,7 +608,7 @@ fn a_rate_is_said_once_and_a_total_has_no_period() {
             month += 1;
         }
     }
-    let out = line("flows", &data, &["-w", "116", "--unit", "kWh per week"]);
+    let out = line("flows", &data, &["--auto", "-w", "116", "--unit", "kWh per week"]);
     let said = flat(&out);
     assert!(said.contains("ends at 118 against 117 (2-week means)"), "{out}");
     assert!(!said.contains("of Consumed (kWh)") && said.contains("Consumed is above Produced"), "{out}");
@@ -632,8 +632,8 @@ fn two_flows_over_years_are_told_by_their_years() {
         }
     }
     let bracketed = data.replacen("produced,consumed", "produced (kWh),consumed (kWh)", 1);
-    assert!(flat(&line("bracketed", &bracketed, &["-w", "116"])).contains("% of consumed in 2025"), "{bracketed}");
-    let out = line("years", &data, &["-w", "116", "--unit", "kWh"]);
+    assert!(flat(&line("bracketed", &bracketed, &["--auto", "-w", "116"])).contains("% of consumed in 2025"), "{bracketed}");
+    let out = line("years", &data, &["--auto", "-w", "116", "--unit", "kWh"]);
     let said = flat(&out);
     assert!(said.contains("produced was 110% of consumed in 2025, 73% in 2026"), "{out}");
     assert!(out.contains("mean of each month") || out.contains("mean of each quarter"), "{out}");
@@ -710,7 +710,7 @@ fn a_long_table_is_still_a_line_per_group() {
                 }
             }
         }
-        let out = line("long", &data, &["-w", "100", "-x", "date", "-y", "load"]);
+        let out = line("long", &data, &["--auto", "-w", "100", "-x", "date", "-y", "load"]);
         assert!(out.contains("east") && out.contains("north") && out.contains("by host"), "{out}");
     }
 }
@@ -737,7 +737,7 @@ fn noisy_days(seed: u64, days: usize, jump: u64) -> String {
 #[test]
 fn a_line_of_means_takes_the_longest_period_with_six_points() {
     for (seed, days, period) in [(1, 126, "week"), (2, 190, "month"), (3, 260, "month"), (4, 700, "quarter")] {
-        let out = line("periods", &noisy_days(seed, days, 60), &["-w", "116"]);
+        let out = line("periods", &noisy_days(seed, days, 60), &["--auto", "-w", "116"]);
         assert!(out.contains(&format!("mean of each {period}")), "{days}: {out}");
     }
 }
@@ -757,7 +757,7 @@ fn a_part_period_is_no_point_and_days_outside_the_axis_are_counted() {
                 _ => l.to_string(),
             })
             .collect();
-        let out = line("part", &(far.join("\n") + "\n"), &["-w", "116", "--unit", "points"]);
+        let out = line("part", &(far.join("\n") + "\n"), &["--auto", "-w", "116", "--unit", "points"]);
         assert!(out.contains(" Jul\n"), "{out}");
         counted += usize::from(flat(&out).contains("single days lie above the axis (up to "));
         assert!(!flat(&out).contains(" points in the last"), "{out}");
@@ -791,7 +791,7 @@ fn requests(seed: u64, factor: f64) -> String {
 fn a_change_that_series_of_single_events_share_is_told_once() {
     for seed in 1..6 {
         let data = requests(seed, 2.3);
-        let args = ["-w", "116", "-x", "ts", "-y", "ms", "--by", "route", "--better", "lower"];
+        let args = ["--auto", "-w", "116", "-x", "ts", "-y", "ms", "--by", "route", "--better", "lower"];
         let out = line("events", &data, &args);
         let said = flat(&out);
         assert!(said.contains("3 of 4 rose on Dec 13, search most, from about "), "{out}");
@@ -904,7 +904,7 @@ fn the_rule_of_a_target_stands_where_the_axis_puts_it_and_spans_the_plot() {
         let width = [40, 76, 116, 200][pick(case * 11, 4) as usize].to_string();
         let height = [8, 16, 30][pick(case * 13, 3) as usize].to_string();
         let target_text = target.to_string();
-        let mut args = vec!["-w", &width, "--height", &height, "--target", &target_text];
+        let mut args = vec!["--auto", "-w", &width, "--height", &height, "--target", &target_text];
         if case % 9 == 3 {
             args.extend(["--style", "stroke"]);
         }
@@ -1038,7 +1038,7 @@ fn a_drift_under_quantised_noise_is_drawn_by_periods_and_told_by_them() {
     for (seed, noise) in [(1, 6), (2, 9), (3, 14), (4, 20), (5, 30)] {
         // Readings in steps of five that drift up by about a tenth.
         let data = daily(200, &|i| 5 * ((400 + i / 5 + 5 * pick(seed * 1000 + i, noise) - 5 * noise / 2) / 5));
-        let out = line("quantised", &data, &["-w", "116"]);
+        let out = line("quantised", &data, &["--auto", "-w", "116"]);
         assert!(out.contains("mean of each month"), "{noise}: {out}");
         let said = flat(&out);
         assert!(said.contains(" in Jan") && said.contains(" in Jul"), "{noise}: {out}");
@@ -1057,7 +1057,7 @@ fn a_smooth_walk_keeps_every_value_and_its_change_is_told_by_periods() {
             })
             .collect();
         let data = daily(200, &|i| values[i as usize]);
-        let out = line("walk", &data, &["-w", "116"]);
+        let out = line("walk", &data, &["--auto", "-w", "116"]);
         assert!(!out.contains("mean of each"), "{out}");
         let said = flat(&out);
         assert!(said.contains(" in Jan to ") && said.contains(" in Jul"), "{out}");
@@ -1106,7 +1106,7 @@ fn up_to_six_series_keep_hues_of_their_own_beside_the_named_ones() {
             let data = csv(&format!("x,{}", names.join(",")), 40, &|i| {
                 (0..count).map(|k| (100 * (k + 1) + i % 3 + k * i).to_string()).collect::<Vec<_>>().join(",")
             });
-            let rows = runs("hues", &data, &["-w", "116", "--lead", "highest", "--theme", theme]);
+            let rows = runs("hues", &data, &["--auto", "-w", "116", "--lead", "highest", "--theme", theme]);
             let ink: std::collections::BTreeSet<&str> = rows
                 .iter()
                 .flatten()
@@ -1123,7 +1123,7 @@ fn period_lines_of_several_series_jump_at_the_shared_step_and_never_ramp() {
     for seed in 1..6 {
         let data = requests(seed, 2.3);
         for width in ["80", "116"] {
-            let rows = runs("jump-shared", &data, &["-w", width, "-x", "ts", "-y", "ms", "--by", "route"]);
+            let rows = runs("jump-shared", &data, &["--auto", "-w", width, "-x", "ts", "-y", "ms", "--by", "route"]);
             // search, the first hue: its cells by column.
             let columns: Vec<Vec<usize>> = (0..rows[0].len())
                 .map(|c| {
@@ -1152,7 +1152,7 @@ fn period_lines_of_several_series_jump_at_the_shared_step_and_never_ramp() {
 fn a_line_of_means_in_colour_is_straight_from_period_to_period() {
     for seed in 1..5 {
         let data = noisy_days(seed, 190, 60);
-        let rows = runs("straight", &data, &["-w", "80"]);
+        let rows = runs("straight", &data, &["--auto", "-w", "80"]);
         // A line of dots, none of the box pieces that hold a level for a cell.
         let line = rows.iter().flatten().filter(|c| c.1 == "#ffaf00").map(|c| c.0).collect::<String>();
         assert!(line.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "{line}");
@@ -1252,7 +1252,7 @@ fn many_rows_a_day_are_a_line_of_daily_means_told_from_every_row() {
         let (data, rows) = readings(seed, days, 20 + seed, at, (38, 30));
         let mark = "2026-01-31=speed bump";
         for width in ["40", "76", "160"] {
-            let args = ["-w", width, "--mark", mark, "--target", "31", "--unit", "km/h", "--better", "lower"];
+            let args = ["--auto", "-w", width, "--mark", mark, "--target", "31", "--unit", "km/h", "--better", "lower"];
             let out = line("manyrows", &data, &args);
             let said = flat(&out);
             let side = |before: bool| {
@@ -1269,13 +1269,13 @@ fn many_rows_a_day_are_a_line_of_daily_means_told_from_every_row() {
             assert!(!said.contains("--") && !said.contains("bar "), "{out}");
         }
         // Without a mark, a change told from whole periods.
-        let out = line("manyrows-plain", &data, &["-w", "116"]);
+        let out = line("manyrows-plain", &data, &["--auto", "-w", "116"]);
         let said = flat(&out);
         assert!(said.contains("speed fell ") && said.contains(" in "), "{out}");
     }
     // Too many days for a point each: a longer period.
     let (data, _) = readings(9, 300, 3, 150, (38, 30));
-    let out = line("manydays", &data, &["-w", "116"]);
+    let out = line("manydays", &data, &["--auto", "-w", "116"]);
     assert!(flat(&out).contains("mean of each week"), "{out}");
 }
 
@@ -1299,7 +1299,7 @@ fn a_note_that_comes_three_times_is_a_tag_and_never_a_mark() {
             })
             .collect();
         for width in ["76", "160"] {
-            let out = line("tags", &data, &["-w", width, "-y", "flow"]);
+            let out = line("tags", &data, &["--auto", "-w", width, "-y", "flow"]);
             assert!(!out.contains("dialogue"), "{out}");
             assert!(out.contains("found the ending") && out.contains("laptop broke"), "{out}");
         }
@@ -1417,12 +1417,12 @@ fn an_index_with_one_far_ahead_goes_by_ratios_and_keeps_the_sizes() {
 #[test]
 fn a_fall_is_the_story_only_of_a_series_that_ends_near_its_level() {
     let rose = csv("season,v", 6, &|i| [3, 4, 2, 5, 6, 9][i].to_string());
-    let out = line("rose-after-low", &rose, &["-w", "76"]);
+    let out = line("rose-after-low", &rose, &["--auto", "-w", "76"]);
     let said = flat(&out);
     assert!(said.contains("rose 200% from 3 to 9"), "{out}");
     assert!(!said.contains("back at"), "{out}");
     let dip = csv("season,v", 6, &|i| [3, 4, 2, 4, 5, 5][i].to_string());
-    let out = line("low-in-level", &dip, &["-w", "76"]);
+    let out = line("low-in-level", &dip, &["--auto", "-w", "76"]);
     assert!(flat(&out).contains("fell 50%"), "{out}");
 }
 
@@ -1563,7 +1563,7 @@ fn a_step_in_one_of_two_flows_is_a_jump_in_its_means() {
             }
         }
     }
-    let args = ["-x", "week", "-y", "produced", "-y", "consumed", "--unit", "kWh per week", "-w", "90"];
+    let args = ["--auto", "-x", "week", "-y", "produced", "-y", "consumed", "--unit", "kWh per week", "-w", "90"];
     let out = line("flow-step", &data, &args);
     let said = flat(&out);
     assert!(said.contains(" in 2023, "), "{out}");
@@ -1824,7 +1824,7 @@ fn measures_in_their_own_units_are_drawn_as_panels() {
 #[test]
 fn more_than_four_unlike_measures_are_refused() {
     let data = csv("n,load_kg,speed_kmh,heat_c,rows_read,rate_hz", 10, &|i| format!("{},{},{},{},{}", i, 100 + i, 1000 + i, 9000 + i, 90000 + i));
-    let path = format!("{}/lines-five.csv", env!("CARGO_TARGET_TMPDIR"));
+    let path = format!("{}/lines-five-measures.csv", env!("CARGO_TARGET_TMPDIR"));
     std::fs::write(&path, data).unwrap();
     let args = ["line", &path, "-x", "n", "-y", "load_kg,speed_kmh,heat_c,rows_read,rate_hz"];
     let out = Command::new(env!("CARGO_BIN_EXE_trend")).args(args).output().unwrap();
@@ -1863,7 +1863,7 @@ fn a_step_the_tool_finds_has_one_label() {
             format!("2026-{month:02}-{day:02},{value}")
         });
         for width in ["76", "100", "160"] {
-            let out = line("step-label", &data, &["-w", width, "-x", "day", "-y", "weight", "--target", "1500", "--unit", "kg"]);
+            let out = line("step-label", &data, &["--auto", "-w", width, "-x", "day", "-y", "weight", "--target", "1500", "--unit", "kg"]);
             assert!(flat(&out).contains("it reaches"), "{out}");
             let labels = out.lines().filter(|l| l.contains(" kg, Mar 21")).count();
             assert_eq!(labels, 1, "{out}");

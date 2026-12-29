@@ -3,10 +3,12 @@
 pub mod between;
 pub mod csv;
 pub mod derive;
+pub mod dirty;
 pub mod json;
 pub mod last;
 pub mod load;
 pub mod log;
+pub mod moments;
 pub mod pick;
 
 use crate::num::{self, Unit};
@@ -94,6 +96,14 @@ impl Column {
             true => first,
             false => time::Written::Date,
         }
+    }
+
+    /// [`Column::label`], but a year of a column of years is `2007`, as its
+    /// file has it.
+    pub fn as_filed(&self, row: usize) -> Option<String> {
+        let label = self.label(row)?;
+        let year = matches!(self.values[row], Value::Time { .. }) && year_name(&self.name) && label.ends_with("-01-01");
+        Some(if year { label[..label.len() - 6].to_string() } else { label })
     }
 
     /// The text of one cell, for series names and ordinal labels.
@@ -234,6 +244,38 @@ fn named_time(name: &str, numbers: &[Option<f64>]) -> Option<Vec<Value>> {
         }));
     }
     None
+}
+
+/// Years with a part for the month, as R writes a series: 1949, 1949.0833,
+/// 1949.1667. Only where the name says time and the distinct values are an even
+/// run of months, quarters or years; any other numbers stay numbers.
+fn decimal_years(name: &str, numbers: &[Option<f64>]) -> Option<Vec<Value>> {
+    // Two decimals of a year are up to 0.06 of a month off.
+    const OFF: f64 = 0.07;
+    if !["time", "date", "year"].contains(&name.trim().to_lowercase().as_str()) {
+        return None;
+    }
+    let month = |v: f64| {
+        let months = (v * 12.0).round();
+        ((1500.0..=2200.0).contains(&v) && (v * 12.0 - months).abs() <= OFF).then_some(months as i64)
+    };
+    let mut months: Vec<i64> = numbers.iter().flatten().map(|&v| month(v)).collect::<Option<_>>()?;
+    months.sort_unstable();
+    months.dedup();
+    let step = months.get(1)? - months[0];
+    if months.len() < 3 || ![1, 3, 12].contains(&step) || months.windows(2).any(|w| w[1] - w[0] != step) {
+        return None;
+    }
+    let quarterly = step == 3 && months[0] % 3 == 0;
+    let time = |v: f64| {
+        month(v).map_or(Value::Null, |m| Value::Time {
+            ms: time::DateTime::date(m.div_euclid(12), m.rem_euclid(12) as u32 + 1, 1).to_ms(),
+            naive: true,
+            offset: None,
+            written: if quarterly { time::Written::Quarter } else { time::Written::Date },
+        })
+    };
+    Some(numbers.iter().map(|v| v.map_or(Value::Null, time)).collect())
 }
 
 /// Whether the `a/b/year` dates of a column are day first, and whether that is
@@ -422,6 +464,15 @@ pub fn build_column(name: &str, cells: Vec<Raw>, notes: &mut Vec<String>) -> Col
     };
     if let Some((numbers, unit)) = as_numbers(&cells) {
         if let Some(values) = named_time(name, &numbers) {
+            return column(Kind::Time, values, None);
+        }
+        if let Some(values) = decimal_years(name, &numbers) {
+            return column(Kind::Time, values, None);
+        }
+        if let Some((values, since)) = moments::of(&numbers) {
+            if let Some(unit) = since {
+                notes.push(format!("{name} read as {unit} since 1970"));
+            }
             return column(Kind::Time, values, None);
         }
         let values = numbers

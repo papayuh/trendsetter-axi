@@ -1344,7 +1344,7 @@ fn of_series(canvas: &Canvas, x: usize, y: usize) -> bool {
         Role::Mark => true,
         Role::Paint { fg, bg } => [fg, bg]
             .iter()
-            .any(|t| matches!(t, Tone::Series(_) | Tone::Quiet | Tone::Faint(_) | Tone::Area)),
+            .any(|t| matches!(t, Tone::Series(_) | Tone::Quiet | Tone::Faint(_) | Tone::Dim(_) | Tone::Area)),
         _ => false,
     }
 }
@@ -1374,6 +1374,8 @@ pub(super) fn draw(
         let found = if low { near.next_back() } else { near.next() };
         Some(found.unwrap_or(row))
     };
+    // The cells that the lows told before this one have taken.
+    let mut taken: HashSet<(usize, usize)> = HashSet::new();
     let under: Vec<Option<(usize, usize)>> = marks
         .iter()
         .zip(placed)
@@ -1389,7 +1391,12 @@ pub(super) fn draw(
             let fits = row + 2 < plot.top + plot.rows
                 && at + width <= right
                 && free(canvas, place.column, row + 1)
-                && span.clone().all(|x| free(canvas, x, row + 2));
+                && !taken.contains(&(place.column, row + 1))
+                && span.clone().all(|x| free(canvas, x, row + 2) && !taken.contains(&(x, row + 2)));
+            if fits {
+                taken.insert((place.column, row + 1));
+                taken.extend((at..at + width).map(|x| (x, row + 2)));
+            }
             fits.then_some((row, at))
         })
         .collect();
@@ -1585,6 +1592,32 @@ mod tests {
         let got = labels(&stacked, 20);
         assert_eq!(got[..3], vec![of("min 1, Nov 17", true); 3]);
         assert!(!got[3].1);
+    }
+
+    #[test]
+    fn two_lows_side_by_side_do_not_share_cells() {
+        let low = |x: f64, label: &str| Mark {
+            x,
+            label: label.into(),
+            short: None,
+            named: false,
+            top: false,
+            point: Some((3.0, true)),
+            step: false,
+            levels: None,
+            edge: false,
+        };
+        let marks = [low(10.0, "6.4"), low(13.0, "6.49")];
+        let scale = XScale { min: 0.0, max: 39.0, cells: 40 };
+        let plot = Plot { x: &scale, ends: (0.0, 39.0), left: 0, top: 2, rows: 8, height: &|v| v };
+        let placed = place(&marks, &scale, 0, 40);
+        let mut canvas = Canvas::new(40, 12);
+        draw(&mut canvas, &marks, &placed, &plot, (0, 10), Surface::Plain, false);
+        let text = |y: usize| canvas.row(y).iter().map(|c| c.ch).collect::<String>();
+        // The first under its point, the second above the plot.
+        let under: Vec<String> = (plot.top..12).map(text).filter(|line| line.contains('6')).collect();
+        assert!(under.len() == 1 && under[0].contains("6.4 "), "{under:?}");
+        assert!(text(placed[1].label.unwrap().0).contains("6.49"));
     }
 
     fn series(n: usize, y: impl Fn(usize) -> f64) -> Vec<(f64, f64)> {

@@ -27,7 +27,6 @@ fn target_is_rejected_on_unsupported_kinds_and_still_works_on_line_bar_hist() {
     let rng = "g,v\na,10\na,20\nb,15\nb,25\n";
 
     for (args, csv) in [
-        (&["scatter", "--target", "20"][..], scat),
         (&["heat", "--target", "20"][..], heat),
         (&["spark", "--target", "20"][..], scat),
         (&["change", "--target", "20"][..], chg),
@@ -37,6 +36,11 @@ fn target_is_rejected_on_unsupported_kinds_and_still_works_on_line_bar_hist() {
         assert_eq!(code, 2, "{args:?} should fail");
         assert!(err.contains("--target") && err.lines().count() >= 2, "{args:?}: {err}");
     }
+
+    // On a scatter it is a level, with the points on each side counted.
+    let (code, out, err) = run_csv(&["scatter", "--target", "20"], scat);
+    assert_eq!(code, 0, "scatter --target: {err}");
+    assert!(out.contains("1 point lies above 20, 1 below, 1 on it"), "{out}");
 
     // Existing valid --target uses on line, bar, hist still work.
     let (code, out, err) = run_csv(&["line", "-x", "x", "-y", "y", "--target", "25"], scat);

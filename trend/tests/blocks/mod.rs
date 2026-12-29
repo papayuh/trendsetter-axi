@@ -35,6 +35,17 @@ impl Rng {
     }
 }
 
+/// The plain text the command line draws of `csv`.
+pub fn plain_cli(args: &[&str], csv: &str) -> String {
+    use trend::cli::{run, Input, Output};
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let input = Input { reader: &mut csv.as_bytes(), is_terminal: false };
+    let output = Output { writer: &mut out, is_terminal: false };
+    assert_eq!(run(&args, input, output, &mut err), 0, "{}", String::from_utf8_lossy(&err));
+    String::from_utf8(out).unwrap()
+}
+
 /// Each line as one entry per display column; `\0` follows a wide character.
 pub fn grid(plain: &str) -> Vec<Vec<char>> {
     plain

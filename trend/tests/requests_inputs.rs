@@ -85,7 +85,7 @@ fn every_written_form_of_a_date_reads_as_the_iso_one() {
 
 #[test]
 fn weeks_and_quarters_read_as_their_first_day() {
-    let args = ["line", "-x", "d", "-y", "v", "--stats"];
+    let args = ["line", "--auto", "-x", "d", "-y", "v", "--stats"];
     let same = |written: [&str; 3], iso: [&str; 3]| {
         let cells = |c: [&str; 3]| table("d", &c.map(str::to_string));
         assert_eq!(ok(&args, &cells(written)), ok(&args, &cells(iso)), "{written:?}");
@@ -407,4 +407,6 @@ fn a_count_is_named_after_an_event_only_where_every_row_is_one() {
     assert!(mixed.replace('\n', " ").contains("190 cycle_start, 10 other"), "{mixed}");
     let one = ok(&args, &csv(false));
     assert!(one.contains("cycles started by weekday and hour") && !one.contains("other"), "{one}");
+    // 46 hours hold 3: no one of them is the busiest.
+    assert!(!one.contains("busiest"), "{one}");
 }

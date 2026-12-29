@@ -62,12 +62,12 @@ fn hours_with_a_hole_between_them_stay_rows() {
 #[test]
 fn a_mark_does_not_repeat_the_value_over_its_column() {
     let csv = "year,loans\n2019,128\n2020,64\n2021,79\n2022,112\n2023,126\n";
-    let args = ["line", "--unit", "loans", "--mark", "last", "-w", "80"];
+    let args = ["line", "--auto", "--unit", "loans", "--mark", "last", "-w", "80"];
     let out = plain(&args, csv);
     assert!(out.lines().any(|l| l.trim() == "last"), "{out}");
     assert_eq!(out.matches("last 126").count(), 0, "{out}");
     // What the column cannot say stays: that its value came more than once.
-    let twice = plain(&["line", "--unit", "loans", "--mark", "min", "-w", "80"], &csv.replace(",79", ",64"));
+    let twice = plain(&["line", "--auto", "--unit", "loans", "--mark", "min", "-w", "80"], &csv.replace(",79", ",64"));
     assert!(twice.contains("min 64 loans (2 times)"), "{twice}");
 }
 
@@ -85,7 +85,7 @@ fn a_long_unit_is_not_written_on_every_row() {
 fn a_line_is_nowhere_one_dot_thin() {
     const SIDES: [u32; 2] = [0x01 | 0x02 | 0x04 | 0x40, 0x08 | 0x10 | 0x20 | 0x80];
     let csv: String = (0..30).map(|i| format!("{},{}\n", 1990 + i, 900 - i * 7 + i * i % 5)).collect();
-    let out = colour(&["line"], &format!("year,length\n{csv}"));
+    let out = colour(&["line", "--auto"], &format!("year,length\n{csv}"));
     let cells: Vec<u32> = out
         .chars()
         .filter_map(|c| u32::from(c).checked_sub(0x2800).filter(|m| (1..256).contains(m)))
@@ -215,13 +215,13 @@ fn a_mark_is_not_called_a_peak_where_a_later_value_is_higher() {
 #[test]
 fn a_level_that_moves_little_is_a_line_on_a_close_axis() {
     let level = "year,m\n2018,42.1\n2019,41.9\n2020,41.8\n2021,41.5\n2022,41.2\n2023,40.9\n";
-    let out = plain(&["line", "-w", "80"], level);
+    let out = plain(&["line", "--auto", "-w", "80"], level);
     assert!(!out.contains('█') && out.contains("41.0"), "{out}");
     assert!(!out.lines().any(|l| l.trim_start().starts_with("0 ")), "no axis from zero: {out}");
     // One that moves a good part of its height, few values, and equal ones
     // stand as columns.
     for csv in [LOANS, "year,m\n2020,43\n2021,42\n2022,41\n2023,40\n", "year,m\n2018,4\n2019,4\n2020,4\n2021,4\n2022,4\n"] {
-        assert!(plain(&["line", "-w", "80"], csv).contains('█'), "{csv}");
+        assert!(plain(&["line", "--auto", "-w", "80"], csv).contains('█'), "{csv}");
     }
     // `bar` is asked for bars.
     assert!(plain(&["bar", "-w", "80"], level).contains('█'));

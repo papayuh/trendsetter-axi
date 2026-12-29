@@ -1,6 +1,7 @@
-//! Rows of events counted (or totalled) by group and period, as a table of its
-//! own that is drawn as lines.
+//! Rows of events counted, totalled or averaged by period, and by group where
+//! one is named, as a table of its own that is drawn as lines.
 
+use crate::chart::bar::ratio_of;
 use crate::data::load::parse_str;
 use crate::data::{Table, Value};
 use crate::error::{Error, Result};
@@ -15,14 +16,36 @@ const GROUPS: usize = 6;
 const MOST_PERIODS: i64 = 2000;
 const DAY: i64 = 86_400_000;
 
-/// One row per period and group of `table`, with the number of its rows, or
-/// the total of `value`. A first or last period that the rows do not fill is
-/// left out, and a note says so.
+/// What is made of the rows of a period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    Count,
+    Sum,
+    Mean,
+}
+
+/// What one period and group hold: the total of the values, how many rows
+/// gave one, and the two sums of a ratio.
+#[derive(Default)]
+struct Held {
+    sum: f64,
+    seen: usize,
+    over: f64,
+    under: f64,
+}
+
+/// One row per period (and group) of `table`, with the number of its rows, or
+/// the total or mean of `value`. A first or last period that the rows do not
+/// fill is left out, and a note says so.
+///
+/// A period without rows counts 0. Without a value to average or total it is
+/// left empty; only the totals of groups are 0 there, as they always were.
 pub fn by_period(
     table: &Table,
     time: usize,
-    group: usize,
+    group: Option<usize>,
     value: Option<usize>,
+    measure: Measure,
     per: Per,
     zone: &Zone,
 ) -> Result<Table> {
@@ -30,8 +53,10 @@ pub fn by_period(
     // Naive times are counted as written; zoned ones in --tz.
     let naive = |v: &Value| matches!(v, Value::Time { naive: true, .. });
     let zone = if column.values.iter().any(naive) { &Zone::Utc } else { zone };
+    // A ratio's mean is one sum over the other, as for bars.
+    let ratio = value.filter(|_| measure == Measure::Mean).and_then(|y| ratio_of(table, y));
     // The time and group of each row that has both, and what it adds.
-    let rows: Vec<(i64, String, f64)> = column
+    let rows: Vec<(i64, String, f64, usize)> = column
         .values
         .iter()
         .enumerate()
@@ -39,7 +64,9 @@ pub fn by_period(
             let Value::Time { ms, .. } = v else {
                 return None;
             };
-            let name = table.columns[group].label(row).unwrap_or_else(|| "(blank)".to_string());
+            let name = group.map_or_else(String::new, |g| {
+                table.columns[g].label(row).unwrap_or_else(|| "(blank)".to_string())
+            });
             let adds = match value {
                 None => 1.0,
                 Some(y) => match table.columns[y].values[row] {
@@ -47,7 +74,7 @@ pub fn by_period(
                     _ => return None,
                 },
             };
-            Some((zone.wall_ms(*ms), name, adds))
+            Some((zone.wall_ms(*ms), name, adds, row))
         })
         .collect();
     let mut times: Vec<i64> = rows.iter().map(|r| r.0).collect();
@@ -98,17 +125,19 @@ pub fn by_period(
         return Err(Error::new(format!("no whole {} of rows to draw", per.name()))
             .hint("pick a shorter period"));
     }
-    let kept: Vec<&(i64, String, f64)> =
+    let kept: Vec<&(i64, String, f64, usize)> =
         rows.iter().filter(|r| (from..=to).contains(&per.index(r.0))).collect();
     // The groups by what they come to, the largest first.
     let mut totals: Vec<(String, f64, usize)> = Vec::new();
     let mut where_in: HashMap<&str, usize> = HashMap::new();
     for (i, r) in kept.iter().enumerate() {
+        // Means do not add up: their groups are ranked by their rows.
+        let adds = if measure == Measure::Mean { 1.0 } else { r.2 };
         match where_in.get(r.1.as_str()) {
-            Some(&k) => totals[k].1 += r.2,
+            Some(&k) => totals[k].1 += adds,
             None => {
                 where_in.insert(&r.1, totals.len());
-                totals.push((r.1.clone(), r.2, i));
+                totals.push((r.1.clone(), adds, i));
             },
         }
     }
@@ -123,10 +152,16 @@ pub fn by_period(
     if pooled {
         names.push("other".to_string());
     }
-    let mut sums: HashMap<(i64, usize), f64> = HashMap::new();
+    let mut sums: HashMap<(i64, usize), Held> = HashMap::new();
     for r in &kept {
         let k = names.iter().position(|n| *n == r.1).unwrap_or(names.len() - 1);
-        *sums.entry((per.index(r.0), k)).or_default() += r.2;
+        let held = sums.entry((per.index(r.0), k)).or_default();
+        held.sum += r.2;
+        held.seen += 1;
+        if let Some((over, under)) = ratio.and_then(|ratio| ratio.parts(table, r.3)) {
+            held.over += over;
+            held.under += under;
+        }
     }
     let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let y_name = value.map_or("count", |y| &table.columns[y].name);
@@ -134,7 +169,10 @@ pub fn by_period(
         Per::Year | Per::Decade => "year",
         _ => &column.name,
     };
-    let mut csv = format!("{},{},{}\n", quote(x_name), quote(&table.columns[group].name), quote(y_name));
+    let group_head = group.map_or_else(String::new, |g| format!("{},", quote(&table.columns[g].name)));
+    let mut csv = format!("{},{group_head}{}\n", quote(x_name), quote(y_name));
+    let zero = measure == Measure::Count || measure == Measure::Sum && group.is_some();
+    let mut gaps = 0;
     for i in from..=to {
         let d: DateTime = per.start(i);
         let written = match per {
@@ -144,18 +182,33 @@ pub fn by_period(
             Per::Year | Per::Decade => d.year.to_string(),
         };
         for (k, name) in names.iter().enumerate() {
-            let v = sums.get(&(i, k)).copied().unwrap_or(0.0);
-            csv.push_str(&format!("{written},{},{}\n", quote(name), crate::num::tidy(v)));
+            let held = sums.get(&(i, k));
+            let v = match (measure, held) {
+                (Measure::Mean, Some(h)) => match ratio {
+                    Some(ratio) => ratio.of((h.over, h.under)),
+                    None => Some(h.sum / h.seen as f64),
+                },
+                (_, Some(h)) => Some(h.sum),
+                (_, None) => zero.then_some(0.0),
+            };
+            gaps += usize::from(v.is_none());
+            let v = v.map_or_else(String::new, |v| crate::num::tidy(v).to_string());
+            let name = group.map_or_else(String::new, |_| format!("{},", quote(name)));
+            csv.push_str(&format!("{written},{name}{v}\n"));
         }
     }
     // The generated text is CSV whatever the original file's extension was.
     let mut out = parse_str(&csv, "periodrows.csv")?;
     out.source_name = table.source_name.clone();
-    out.columns[2].unit = value.and_then(|y| table.columns[y].unit);
+    let y_at = out.columns.len() - 1;
+    out.columns[y_at].unit = value.and_then(|y| table.columns[y].unit);
     out.lines = Vec::new();
     let what = match value {
         None => "rows counted".to_string(),
-        Some(y) => format!("{} totalled", table.columns[y].name),
+        Some(y) => {
+            let made = if measure == Measure::Mean { "averaged" } else { "totalled" };
+            format!("{} {made}", table.columns[y].name)
+        }
     };
     let weeks = if per == Per::Week { ", each dated by its Monday" } else { "" };
     let mut note = format!("{what} by {}{weeks}", per.name());
@@ -168,6 +221,10 @@ pub fn by_period(
     let without = table.row_count - rows.len();
     if without > 0 {
         note += &format!("; {} rows without a time or a value are left out", group_thousands(&without.to_string()));
+    }
+    if gaps > 0 {
+        let s = if gaps == 1 { "" } else { "s" };
+        note += &format!("; {gaps} empty value{s} where a {} has none", per.name());
     }
     out.notes = table.notes.clone();
     out.notes.push(note);

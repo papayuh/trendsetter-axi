@@ -150,13 +150,37 @@ fn bins_counted_already_are_columns() {
 }
 
 #[test]
+fn plain_grouped_hist_labels_seven_panels_on_shared_bins() {
+    let mut csv = String::from("team,v\n");
+    for team in 1..=7 {
+        for value in 0..20 {
+            csv.push_str(&format!("North Atlantic research cohort {team},{}\n", value + team));
+        }
+    }
+    for width in ["40", "80"] {
+        let (_, meta) = draw(&csv, &at_width(width.parse().unwrap()), Some(5));
+        assert_eq!(meta.panels.len(), 7);
+        assert!(meta.panels.iter().all(|p| p.edges == meta.panels[0].edges));
+        for format in [&["--color", "never"][..], &["--ascii"]] {
+            let out = plain_cli(&[&["hist", "-y", "v", "--by", "team", "--bins", "5", "-w", width][..], format].concat(), &csv);
+            let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+            for i in 1..=7 {
+                assert!(out.lines().any(|line| line.starts_with(&format!("[{i}]  20 values"))), "{out}");
+                assert!(flat.contains(&format!("[{i}] = North Atlantic research cohort {i}")), "{out}");
+            }
+            check_lines(&out, width.parse().unwrap(), "split hist");
+        }
+    }
+}
+
+#[test]
 fn two_groups_are_told_apart() {
     let rows: String = (0..200)
         .map(|i| if i % 4 == 0 { format!("miss,{}\n", 400 + i) } else { format!("hit,{}\n", 20 + i % 30) })
         .collect();
     let (frame, _) = draw(&format!("cache,ms\n{rows}"), &at_width(80), None);
     let plain = frame.to_plain();
-    assert!(plain.contains("median 34 for hit, 498 for miss"), "{plain}");
+    assert!(plain.contains("the median is 34 for hit and 498 for miss"), "{plain}");
     // Without the split the sentence still says that there are two.
     let table = parse_str(&format!("cache,ms\n{rows}"), "test.csv").unwrap();
     let ask = HistAsk {
@@ -164,5 +188,5 @@ fn two_groups_are_told_apart() {
         ..HistAsk::default()
     };
     let plain = hist(&table, &ask, &at_width(80)).unwrap().to_plain();
-    assert!(plain.contains("two groups: 150 values around "), "{plain}");
+    assert!(plain.contains("two groups: 150 values under 50, 50 from 400 up"), "{plain}");
 }

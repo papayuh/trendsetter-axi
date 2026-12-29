@@ -1,7 +1,7 @@
 # trend
 
-`trend` draws a chart from a data file as terminal text. It reads CSV, TSV, JSON, JSON Lines
-and logs. This is version 0.1.0, an early version.
+`trend` draws a chart from a data file as terminal text. It reads CSV, TSV, Parquet, JSON,
+JSON Lines and logs. This is version 0.2.0, an early version.
 
 ```sh
 npm install -g trendsetter-cli

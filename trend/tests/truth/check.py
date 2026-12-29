@@ -24,6 +24,9 @@ def draw(trend, seed):
     """One set, its chart, and the headline: the rows that --no-summary leaves out."""
     d = sets.make(seed)
     d["seed"] = seed
+    # Every second line chart is the one trend picks: both have sentences.
+    if d["args"][0] == "line" and seed % 2:
+        d["args"].insert(1, "--auto")
     out = io.StringIO()
     csv.writer(out, lineterminator="\n").writerows([d["head"]] + d["rows"])
     run = lambda *more: subprocess.run(
@@ -177,6 +180,32 @@ def _(p, v, m):
     return ends(p, m[4], m[5]) and way(m[1], m[4], m[5]) and (m[2] is None or moved(m[4], m[5], m[2]))
 
 
+@one(rf"(rose|fell)(?: (?:to )?({N}(?: points?|×)?)(?: its start)?,)? from {N} to {N}(?:; (?:high {N} {AT}{X})?(?:, )?(?:low {N} {AT}{X})?)?")
+def _(p, v, m):
+    """The change first, then the ends that lie between, where there is room:
+    both, or the one that is not the first or the last value."""
+    high = near(m[6], max(v)) and max(v) in at(p, m[7]) if m[6] else not m[8] or max(v) in (v[0], v[-1])
+    low = near(m[8], min(v)) and min(v) in at(p, m[9]) if m[8] else not m[6] or min(v) in (v[0], v[-1])
+    return ends(p, m[4], m[5]) and way(m[1], m[4], m[5]) and (m[2] is None or moved(m[4], m[5], m[2])) and high and low
+
+
+@one(rf"(?:ran ({N}) times|fell to a (half|third|quarter|\d+th) of) its usual {N} from {X} to {X}")
+def _(p, v, m):
+    usual = median(v)
+    part = {"half": 2, "third": 3, "quarter": 4}.get(m[3]) or (int(m[3][:-2]) if m[3] else 0)
+    for a in place(p, m[5]):
+        for b in place(p, m[6]):
+            held = median(v[a:b + 1]) if a < b else 0
+            if held and (near(m[1], held / usual) if m[1] else round(usual / held) == part):
+                return near(m[4], usual)
+    return False
+
+
+@one(rf"was lowest, {N}, {AT}{X}, and has risen to {N} since")
+def _(p, v, m):
+    return near(m[1], min(v)) and min(v) in at(p, m[2]) and near(m[3], v[-1]) and v[-1] > min(v)
+
+
 @one(rf"(rose|fell) from {N} to {N} {AT}{X}, then (rose|fell) to {N}(?: by {X})?")
 def _(p, v, m):
     turn = max(v) if m[1] == "rose" else min(v)
@@ -197,12 +226,12 @@ def _(p, v, m):
             and v.index(min(v)) <= v.index(max(v)))
 
 
-@one(rf"high {N} {AT}{X}, low {N} {AT}{X}(?: \(down from {N}\))?")
+@one(rf"peaked at {N} {AT}{X}, with a low of {N} {AT}{X}(?: \(down from {N}\))?")
 def _(p, v, m):
     return near(m[1], max(v)) and near(m[3], min(v)) and max(v) in at(p, m[2]) and min(v) in at(p, m[4])
 
 
-@one(rf"at {N} in {N} of {N} values, else at {N}")
+@one(rf"is {N} in {N} of {N} values and {N} in the rest")
 def _(p, v, m):
     a, b = [q for q in set(v) if near(m[1], q)], [q for q in set(v) if near(m[4], q)]
     return len(set(v)) == 2 and a and b and a != b and v.count(a[0]) == num(m[2])[0] and len(v) == num(m[3])[0]
@@ -264,14 +293,14 @@ def both_ends(p, v, first, a, last, b, word):
     return bool(head and tail) and rounded(first, mean(head)) and rounded(last, mean(tail))
 
 
-@one(rf"(rose|fell) {N}(?: points?)?(?: \((.+?)\))?, from {N} in the first (\d+) (\w+) to {N} in the last (\d+)")
+@one(rf"(rose|fell) {N}(?: points?)?(?: \((.+?)\))?, from (?:mean )?{N} in the first (\d+) (\w+) to {N} in the last (\d+)")
 def _(p, v, m):
     if not both_ends(p, v, m[4], m[5], m[7], m[8], m[6]):
         return False
     return way(m[1], m[4], m[7]) and near(m[2], abs(num(m[7])[0] - num(m[4])[0]), 0.11) and (not m[3] or moved(m[4], m[7], m[3]))
 
 
-@one(rf"no clear change: {N} in the first (\d+) (\w+), {N} in the last (\d+)")
+@one(rf"no clear change: (?:mean )?{N} in the first (\d+) (\w+), {N} in the last (\d+)")
 def _(p, v, m):
     return both_ends(p, v, m[1], m[2], m[4], m[5], m[3])
 
@@ -293,12 +322,17 @@ def _(p, v, m):
             and near(m[7], v[-1]))
 
 
-@one(rf"from {N} {AT}{X}((?:,? (?:up|down|back) to {N} {AT}{X})+)?(?:, among other turns)?(?:, ends at {N})?")
+@one(rf"((?:rose|fell) from {N} {AT}{X} to {N} {AT}{X}(?:, (?:rose|fell) to {N} {AT}{X})*) and ended at {N}(?: [a-z]+)?")
 def _(p, v, m):
-    ok, before = near(m[1], v[0]) and (not m[6] or near(m[6], v[-1])), num(m[1])[0]
-    for w, n, x in re.findall(rf"(up|down|back) to {N} {AT}{X}", m[3] or ""):
-        ok = ok and any(near(n, q) for q in at(p, x)) and (num(n)[0] > before) == (w == "up")
-        before = num(n)[0]
+    start = re.match(rf"(rose|fell) from {N} {AT}{X} to ", m[1])
+    ok, before, i = near(start[2], v[0]) and near(m[8], v[-1]), num(start[2])[0], 0
+    legs = [(start[1], *re.match(rf"{N} {AT}{X}", m[1][start.end():]).groups())]
+    for w, n, x in legs + re.findall(rf", (rose|fell) to {N} {AT}{X}", m[1]):
+        held = [k for k in place(p, x) if near(n, v[k]) and k > i]
+        # The furthest of its leg: nothing on the way there lies beyond it.
+        ends = [k for k in held if v[k] == (max if w == "rose" else min)(v[i:k + 1])]
+        ok = ok and bool(ends) and (num(n)[0] > before) == (w == "rose")
+        before, i = num(n)[0], ends[0] if ends else i
     return ok
 
 
@@ -308,13 +342,13 @@ def _(p, v, m):
             and way(m[1], m[3], m[5]) and (not m[7] or any(near(m[7], q) for q in at(p, m[8]))))
 
 
-@one(rf"(rose|fell) ({N}(?: points?|×)?), from {N} in {X} to {N} in {X}")
+@one(rf"(rose|fell) ({N}(?: points?|×)?), from (?:mean )?{N} in {X} to {N} in {X}")
 def _(p, v, m):
     a, b = at(p, m[5]), at(p, m[7])
     return bool(a and b) and rounded(m[4], mean(a)) and rounded(m[6], mean(b)) and moved(m[4], m[6], m[2]) and way(m[1], m[4], m[6])
 
 
-@one(rf"no clear change: {N} in {X}, {N} in {X}")
+@one(rf"no clear change: (?:mean )?{N} in {X}, {N} in {X}")
 def _(p, v, m):
     a, b = at(p, m[2]), at(p, m[4])
     return bool(a and b) and rounded(m[1], mean(a)) and rounded(m[3], mean(b))
@@ -323,6 +357,12 @@ def _(p, v, m):
 @one(rf"no clear change at {X}(?: \((.*)\))?: averaged {N} before, {N} after")
 def _(p, v, m):
     return any(k and near(m[3], mean(v[:k])) and near(m[4], mean(v[k:])) for k in place(p, m[1]))
+
+
+@one(rf"high {N} {AT}{X}, low {N} {AT}{X}(?:; ends at {N})?")
+def _(p, v, m):
+    return (near(m[1], max(v)) and max(v) in at(p, m[2]) and near(m[3], min(v)) and min(v) in at(p, m[4])
+            and (not m[5] or near(m[5], v[-1])))
 
 
 @one(r"no clear change")
@@ -380,6 +420,11 @@ def several(d, cols, s):
     if t := m(rf"{name} (rose|fell) from {N} to {N}(,| while) {name}(?: (rose|fell))? from {N} to {N}"):
         return (t[5] == ",") == (t[7] is None) and ends(cols[t[1]], t[3], t[4]) and ends(cols[t[6]], t[8], t[9]) \
             and way(t[2], t[3], t[4]) and way(t[7] or t[2], t[8], t[9])
+    # Columns of unlike units, one by one.
+    if m(rf"{name} went from {N} to {N}(?:, {name} from {N} to {N})*"):
+        told = re.findall(rf"{name} (?:went )?from {N} to {N}", s)
+        size = lambda n: abs(last[n] - vals[n][0]) / (max(abs(last[n]), abs(vals[n][0])) or 1)
+        return all(ends(cols[n], a, b) for n, a, b in told) and size(told[0][0]) >= max(map(size, cols)) - 1e-9
     if t := m(rf"all (\d+) (rose|fell)(?:, {name} most, from {N} to {N})?"):
         all_ = all((p[-1][1] > p[0][1]) == (t[2] == "rose") and p[-1][1] != p[0][1] for p in cols.values())
         far = max(cols, key=lambda n: abs(cols[n][-1][1] - cols[n][0][1]))
@@ -395,6 +440,15 @@ def several(d, cols, s):
         return near(t[2], e) and e in at(cols[t[1]], t[3]) and vals[t[1]].count(e) == 1
     if t := m(rf"{name} averages higher than {name}: {N} against {N}"):
         return near(t[3], mean(vals[t[1]])) and near(t[4], mean(vals[t[2]])) and mean(vals[t[1]]) > mean(vals[t[2]])
+    if t := m(rf"{name} averages lowest at {N}, {name} highest at {N}"):
+        by = {n: mean(v) for n, v in vals.items()}
+        return min(by, key=by.get) == t[1] and max(by, key=by.get) == t[3] and near(t[2], by[t[1]]) and near(t[4], by[t[3]])
+    if t := m(rf"{name} (rose|fell) {N}( points?)?, from {N} in the first (\d+) \w+ to {N} in the last (\d+)(; .+ did not)?"):
+        ends_ = {n: (mean(v[:int(t[6])]), mean(v[-int(t[8]):])) for n, v in vals.items()}
+        a, b = ends_[t[1]]
+        still = not t[9] or all(abs(y - x) < 0.1 * abs(x) for n, (x, y) in ends_.items() if n != t[1])
+        return near(t[5], a) and near(t[7], b) and way(t[2], t[5], t[7]) and still \
+            and near(t[3], abs(num(t[7])[0] - num(t[5])[0]) if t[4] else abs(b - a) / a * 100, 0.11)
     if t := m(rf"{name} averages highest at {N}, {name} lowest at {N}"):
         by = {n: mean(v) for n, v in vals.items()}
         return max(by, key=by.get) == t[1] and min(by, key=by.get) == t[3] and near(t[2], by[t[1]]) and near(t[4], by[t[3]])
@@ -407,6 +461,19 @@ def several(d, cols, s):
     if t := m(rf"{name} ends first at {N}, {N} ahead of {name}"):
         by = sorted(last.values(), reverse=True)
         return near(t[2], last[t[1]]) and last[t[1]] == by[0] and last[t[4]] == by[1] and near(t[3], by[0] - by[1])
+    if t := m(rf"widest apart at {X}: {name} {N}, {name} {N}"):
+        by = {n: dict(p) for n, p in cols.items()}
+        shared = [x for x, _ in next(iter(cols.values())) if all(x in p for p in by.values())]
+        gap = lambda x: max(p[x] for p in by.values()) - min(p[x] for p in by.values())
+        far = [x for x in shared if t[1] in when(x) and abs(gap(x) - max(map(gap, shared))) < 1e-9 * max(1, gap(x))]
+        return any(near(t[3], by[t[2]][x]) and near(t[5], by[t[4]][x]) and abs(by[t[2]][x] - by[t[4]][x] - gap(x)) < 1e-9 * max(1, gap(x))
+                   for x in far) and gap(shared[-1]) < gap(far[0]) / 2
+    if t := m(rf"{name} averages {N}(?: points?)? above {name} to {X}, {N}(?: points?)?( below)? from {X} on"):
+        a, b = cols[t[1]], cols[t[3]]
+        cut = [i for i, (x, _) in enumerate(a) if i and t[7] in when(x) and t[4] in when(a[i - 1][0])]
+        gaps = [p[1] - q[1] for p, q in zip(a, b)]
+        return [x for x, _ in a] == [x for x, _ in b] and any(
+            min(gaps[:i]) > 0 and near(t[2], mean(gaps[:i])) and near(t[5], abs(mean(gaps[i:]))) and bool(t[6]) <= (mean(gaps[i:]) < 0) for i in cut)
     if t := m(rf"{name} was above {name} (?:in|on|at) (?:all )?{N}(?: of {N})? \w+(?:, most {AT}{X}(?: \({N} against {N}\))?)?"):
         a, b = dict(cols[t[1]]), dict(cols[t[2]])
         both = [x for x in a if x in b]
@@ -521,7 +588,7 @@ def bar(d, s):
     if m := re.fullmatch(rf"{who} is {word} at {N}, just ahead of {who} at {N}", s):
         next_ = min((q for q in v if q != end[m[2]]), key=lambda q: abs(q - end[m[2]]))
         return rows[m[1]] == end[m[2]] and rows[m[4]] == next_ and near(m[3], rows[m[1]]) and near(m[5], next_) and abs(next_ - end[m[2]]) <= 0.031 * max(v)
-    if m := re.fullmatch(rf"(\d+) of (\d+) are {word} at {N}", s):
+    if m := re.fullmatch(rf"(\d+) of (\d+) share the {word}, {N}", s):
         return v.count(end[m[3]]) == int(m[1]) and len(v) == int(m[2]) and near(m[4], end[m[3]])
     if m := re.fullmatch(rf"(.+) are {word} at {N}", s):
         return set(names_in(m[1])) == {n for n, q in rows.items() if q == end[m[2]]} and near(m[3], end[m[2]])
@@ -550,14 +617,14 @@ def periods(d, s):
     s = re.sub(rf"; {X} is not over$", "", s)
     if m := re.fullmatch(rf"every (?:bar|value) is {N}", s):
         return all(near(m[1], q) for q in v)
-    if m := re.fullmatch(rf"(?:(\d+) of (\d+) above zero(?:; |$))?(?:highest {X} at {N}(?:, lowest {X} at {N})?)?", s):
+    if m := re.fullmatch(rf"(?:(\d+) of (\d+) above zero(?:; |$))?(?:{X} is (?:highest|lowest) at {N}(?:, {X} lowest at {N})?)?", s):
         ok = not m[1] or (sum(q > 0 for q in v) == int(m[1]) and len(v) == int(m[2]))
         ok = ok and (not m[3] or max(v) in at(p, m[3]) and near(m[4], max(v)) and v.count(max(v)) == 1)
         over = v if ended else v[:-1]  # a period that is not over is not called the lowest
         return ok and (not m[5] or min(over) in at(p, m[5]) and near(m[6], min(over)))
-    if m := re.fullmatch(rf"(up|down) at every step, from {N} at {X} to {N} at {X}", s):
-        return all((b > a) == (m[1] == "up") and a != b for a, b in zip(v, v[1:])) and near(m[2], v[0]) and near(m[4], v[-1])
-    if m := re.fullmatch(rf"(\d+) of (\d+) are (highest|lowest) at {N}", s):
+    if m := re.fullmatch(rf"(rose|fell) at every step, from {N} {AT}{X} to {N} {AT}{X}", s):
+        return all((b > a) == (m[1] == "rose") and a != b for a, b in zip(v, v[1:])) and near(m[2], v[0]) and near(m[4], v[-1])
+    if m := re.fullmatch(rf"(\d+) of (\d+) share the (highest|lowest), {N}", s):
         e = max(v) if m[3] == "highest" else min(v)
         return v.count(e) == int(m[1]) and len(v) == int(m[2]) and near(m[4], e)
     if m := re.fullmatch(rf"(.+) are (highest|lowest) at {N}", s):
@@ -614,10 +681,14 @@ def hist(d, s):
         return num(m[1])[0] == len(v) and near(m[2], v[0]) and near(m[3], v[-1])
     if m := re.fullmatch(rf"every value is {N}", s):
         return v[0] == v[-1] and near(m[1], v[0])
-    if m := re.fullmatch(rf"median {N} for (hit|miss), {N} for (hit|miss)", s):
+    if m := re.fullmatch(rf"the median is {N} for (hit|miss) and {N} for (hit|miss)", s):
         return near(m[1], by[m[2]]) and near(m[3], by[m[4]]) and m[2] != m[4]
     if m := re.fullmatch(rf"the medians are equal at {N}", s):
         return len(set(by.values())) == 1 and near(m[1], by["hit"])
+    if m := re.fullmatch(rf"two groups: {N} values under {N}, {N} from {N} up(?:, {N} between)?", s):
+        low, high = num(m[2])[0], num(m[4])[0]
+        a, b = sum(q < low for q in v), sum(q >= high for q in v)
+        return a == num(m[1])[0] and b == num(m[3])[0] and (a + b == len(v) or bool(m[5]) or len(v) - a - b < 0.02 * len(v))
     if m := re.fullmatch(rf"two groups: {N} values around {N} and {N} around {N}", s):
         a, b = int(num(m[1])[0]), int(num(m[3])[0])
         return a + b == len(v) and near(m[2], median(v[:a])) and near(m[4], median(v[a:]))
@@ -634,7 +705,7 @@ def scatter(d, s):
         return abs(r) < 0.1
     if m := re.fullmatch(r"(only a weak link: )?(.+) (rises|falls)( a little)? as (.+) rises", s):
         return (r > 0) == (m[3] == "rises") and bool(m[1]) == (abs(r) < 0.3)
-    if m := re.fullmatch(rf"(.+) averages {N} where (.+) is (up to )?{N}, {N} (from )?(?:at )?{N}( up)?", s):
+    if m := re.fullmatch(rf"(.+) averages {N} where (.+) is ()?{N}(?: or less)?, {N} (?:where it is|at) ()?{N}( or more)?", s):
         low = [b for a, b in p if a <= num(m[5])[0]]
         high = [b for a, b in p if a >= num(m[8])[0]]
         return near(m[2], mean(low)) and near(m[6], mean(high)) and len(low) >= 3 and len(high) >= 3 and max(len(low), len(high)) * 2 <= len(p)
@@ -643,10 +714,10 @@ def scatter(d, s):
 
 def heat(d, s):
     v = [int(r[2]) for r in d["rows"]]
-    if m := re.fullmatch(rf"highest {N} in {N} of {N} cells", s):
-        return near(m[1], max(v)) and v.count(max(v)) == num(m[2])[0] and len(v) == num(m[3])[0]
-    if m := re.fullmatch(rf"highest {N} at (\w+), (\d\d):00", s):
-        return v.count(max(v)) == 1 and near(m[1], max(v)) and [str(int(m[3])), m[2], str(max(v))] in d["rows"]
+    if m := re.fullmatch(rf"(\w+), (\d\d):00 and (\w+), (\d\d):00 are highest at {N}", s):
+        return near(m[5], max(v)) and v.count(max(v)) == 2 and all([str(int(m[k + 1])), m[k], str(max(v))] in d["rows"] for k in (1, 3))
+    if m := re.fullmatch(rf"(\w+), (\d\d):00 is highest at {N}", s):
+        return v.count(max(v)) == 1 and near(m[3], max(v)) and [str(int(m[2])), m[1], str(max(v))] in d["rows"]
     if m := re.fullmatch(rf"every cell is {N}", s):
         return set(map(float, v)) == {num(m[1])[0]}
     return None

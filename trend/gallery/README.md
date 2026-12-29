@@ -1,7 +1,7 @@
 # trend gallery
 
 Data: `/usr/bin/python3 -I make_data.py` writes `data/`. The files for `change`, `range`, `timeline` and `checks`, and
-`pnl`, `cache`, `req` and `cloud`, are
+`pnl`, `cache`, `req`, `cloud`, `homes` and `drives`, are
 made up and kept as they are. Charts: `charts.tsv`
 (`id<TAB>args`). Paths below are from the repository root.
 

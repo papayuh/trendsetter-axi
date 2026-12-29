@@ -56,6 +56,6 @@ fn one_dropped_week_is_named_when_period_means_would_hide_it() {
             csv.push_str(&format!("2026-{m:02}-{d:02},{depot},{}\n", base + noise - drop));
         }
     }
-    let out = trend(&["line", "-x", "week", "-y", "profit", "--by", "depot", "-w", "100"], &csv);
+    let out = trend(&["line", "--auto", "-x", "week", "-y", "profit", "--by", "depot", "-w", "100"], &csv);
     assert!(out.contains("lowest single week") && out.contains(" of South: "), "{out}");
 }

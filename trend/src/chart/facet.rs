@@ -11,6 +11,7 @@ use crate::error::Result;
 use crate::frame::{Frame, Meta, PlotMeta, SeriesMeta, Surface};
 use crate::num::{format_value, power_text, Unit};
 use crate::scale::{place_ticks, PlacedTick, XScale, XTick, YScale};
+use crate::under::{Axes, Panel};
 use crate::width::{str_width, truncate};
 
 #[derive(Debug, Clone)]
@@ -158,7 +159,8 @@ fn draw(table: &Table, spec: &FacetSpec, opts: &Options) -> Result<Frame> {
     let title = opts.title.clone().unwrap_or_else(|| {
         format!(
             "{} by {}",
-            table.columns[spec.y].name, table.columns[spec.facet].name
+            super::words::for_people(&table.columns[spec.y].name, opts.unit.as_deref()),
+            super::words::for_people(&table.columns[spec.facet].name, None)
         )
     });
     // With --height, shrink the panels until the grid is within budget.
@@ -423,6 +425,9 @@ fn draw(table: &Table, spec: &FacetSpec, opts: &Options) -> Result<Frame> {
         let axis_row = top + y.rows();
         let x_ticks = if flagged(i) { ticks.clone() } else { Vec::new() };
         draw_x_axis(&mut canvas, &x_ticks, px, axis_row);
+        let axes = Axes { across: Some(line::across(&data.axis, &x, spec.x)), ..Axes::default() };
+        let of = Some((spec.facet, series.name.clone()));
+        canvas.lies_under((px, top, cells, y.rows()), Panel { of, under: axes });
         plots.push(PlotMeta {
             x: px,
             y: top + 1,

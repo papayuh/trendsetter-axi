@@ -42,31 +42,31 @@ fn short_series_marks_work_on_unsorted_and_sorted_and_text_axes() {
         2026-01-03,30\n\
         2026-01-02,20\n\
         2026-01-04,40\n";
-    let (code, out, err) = run_csv(&["line", "--mark", "2026-01-03=midway"], unsorted);
+    let (code, out, err) = run_csv(&["line", "--auto", "--mark", "2026-01-03=midway"], unsorted);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("midway"), "{out}");
 
-    let (code, out, err) = run_csv(&["line", "--mark", "last"], unsorted);
+    let (code, out, err) = run_csv(&["line", "--auto", "--mark", "last"], unsorted);
     assert_eq!(code, 0, "{err}");
     // The latest date, not the last row of the file; its value stands under it.
     assert_eq!(under(&out, "last").as_deref(), Some("50"), "{out}");
 
     // Sorted series and max/min still work.
     let sorted = "date,v\n2026-01-01,10\n2026-01-02,40\n2026-01-03,20\n2026-01-04,30\n";
-    let (code, out, err) = run_csv(&["line", "--mark", "max"], sorted);
+    let (code, out, err) = run_csv(&["line", "--auto", "--mark", "max"], sorted);
     assert_eq!(code, 0, "{err}");
     assert_eq!(under(&out, "max").as_deref(), Some("40"), "{out}");
 
     // Text x axis (seasons) still works in its own order.
     let seasons = "season,v\n2020/21,10\n2021/22,30\n2022/23,20\n2023/24,40\n";
-    let (code, out, err) = run_csv(&["line", "--mark", "2021/22=strike"], seasons);
+    let (code, out, err) = run_csv(&["line", "--auto", "--mark", "2021/22=strike"], seasons);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("strike"), "{out}");
     // 30 is no peak beside the 40 two seasons later.
-    let (code, out, err) = run_csv(&["line", "--mark", "2021/22=peak"], seasons);
+    let (code, out, err) = run_csv(&["line", "--auto", "--mark", "2021/22=peak"], seasons);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("highest until 2023/24") && !out.contains("peak"), "{out}");
-    let (code, out, err) = run_csv(&["line", "--mark", "2023/24=peak"], seasons);
+    let (code, out, err) = run_csv(&["line", "--auto", "--mark", "2023/24=peak"], seasons);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("peak"), "{out}");
 }

@@ -931,6 +931,8 @@ fn target(mut pairs: Pairs, given: bool, opts: &Options) -> (Frame, PairMeta) {
         [Some(a), Some(t)] => a - t,
         _ => f64::NEG_INFINITY,
     });
+    order::listed(&mut pairs.rows, &opts.order, |r| &r.0);
+    let sorted = sorted && opts.order.is_empty();
     let total = pairs.rows.len();
     let [amount, goal] = pairs.heads.clone();
     let what = target_word(&goal);

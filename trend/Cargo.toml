@@ -1,6 +1,6 @@
 [package]
 name = "trend"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Draw a chart from a data file as terminal text"
 license = "MIT"
@@ -14,6 +14,10 @@ name = "trend"
 path = "src/main.rs"
 
 [dependencies]
+bytes = "1"
+flate2 = "1"
+parquet = { version = "57.3", default-features = false, features = ["snap", "zstd", "lz4", "flate2-rust_backened"] }
+resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts"] }
 
 [profile.release]
 opt-level = 3

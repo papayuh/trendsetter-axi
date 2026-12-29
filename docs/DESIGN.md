@@ -564,15 +564,15 @@ period may be cut short: rows run from … to …`: a file that starts on the 20
 did not have a quiet month. Held by: `periods.rs`.
 
 **Ties, and a period that is not over.** A value that several bars share is not
-given to one of them: `a and b` for two or three, else `9 of 23 are highest at
-5`. A last bar whose period holds today is said to be not over and is not ranked
+given to one of them: `a and b` for two or three, else `9 of 23 share the
+highest, 5`. A last bar whose period holds today is said to be not over and is not ranked
 lowest. Today is the clock's, or `TREND_NOW`. `--stats` says the same: `max=5
 (Feb 2025 and 8 more)`, `largest=5 in 9 bars (Feb 2025 first)`, `(Dec 2026 is
 not over)`. Held by: `periods.rs`.
 
 Where many share an end, the lowest are counted among the periods that are over:
-`9 of 23 are highest at 5; 5 of the 22 that are over are lowest at 3; Dec 2026
-is not over`. Held by `periods.rs`
+`9 of 23 share the highest, 5; 5 of the 22 that are over share the lowest, 3; Dec
+2026 is not over`. Held by `periods.rs`
 (`the_lowest_of_many_are_counted_among_the_periods_that_are_over`).
 
 ### Columns: a short series
@@ -865,6 +865,30 @@ three years or more with four values a year: every year up to sixty, past that
 every k-th so that the first and the last are in. Twelve at most was tried: of
 every fourth year an assistant called a falling sunspot cycle "climbing again".
 Held by `stats.rs`.
+
+### The last look
+
+A finished chart is read once more before it is printed (`trend/src/chart/eye/`),
+from its own cells and from the rows, never by the code that drew or wrote it.
+What fails is drawn again, or said again, in a better form:
+
+- **Ink.** A tone that writes a name or a number, or marks a point, and has less
+  than 3 to 1 against its ground is replaced everywhere by the nearest colour of
+  its hue that has. Rules and the faint values behind a line of means stay quiet.
+- **Tangle.** Where lines go to and fro through one another over a fifth of the
+  plot (three tenths where there are two), all are drawn as means of whole periods: the shortest that can be followed, else a panel each. The
+  headline then compares their averages.
+- **Direction.** With `--better` and no `--lead`, a line that alone went the
+  wrong way (a tenth or more, twice any other) is lit and told.
+- **Turns.** A sentence that follows a line from its start to its end may not pass
+  over a turn of more than a quarter of what the line spans.
+- **One value.** Lines that jump are not ranked by where the last value fell.
+- **A part of a whole.** A count beside the column it is a part of (`failures`,
+  `runs`) is told as a share too, where the share puts another name first.
+
+`--raw`, `--overlay` and `--lead` still settle what they name.
+`trend/tests/eye/count.py` draws random questions and counts such faults with code
+of its own.
 
 ## 6. Tried and rejected
 

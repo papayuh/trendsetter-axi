@@ -4,12 +4,14 @@
 //! A cell takes the colour of the group with the most points in it, ties going
 //! to the group seen first.
 
+use crate::chart::group::{self, GroupLabel};
 use std::collections::HashMap;
 
 pub mod panels;
 
 use super::hist::wrap_parts;
-use super::{draw_summary, default_rows, draw_plot, draw_x_axis, paint_panel, wrap_notes, y_gutter, Options};
+use super::{draw_summary, reference, default_rows, draw_plot, draw_x_axis, paint_panel, wrap_notes, y_gutter, Options};
+use crate::under::{self, Axes};
 use crate::canvas::{Canvas, Pixels, Resolution, Role};
 use crate::data::{Table, Value};
 use crate::error::{Error, Result};
@@ -89,7 +91,7 @@ fn ends_said(
     let high = &by_x[by_x.partition_point(|p| p.0 < from)..];
     let mean = |of: &[(f64, f64)]| derived(of.iter().map(|p| p.1 / of.len() as f64).sum());
     let limit = |v: f64| {
-        let text = full_grouped(v);
+        let text = full_grouped(crate::num::tidy(v));
         x_unit.map_or(text.clone(), |u| u.apply(&text))
     };
     let (x, y) = (x_name.replace(char::is_control, " "), y_name.replace(char::is_control, " "));
@@ -97,17 +99,18 @@ fn ends_said(
     // below the lowest value.
     let up_to = match to == by_x[0].0 {
         true => limit(to),
-        false => format!("up to {}", limit(to)),
+        false => format!("{} or less", limit(to)),
     };
     let from_up = match from == by_x[n - 1].0 {
-        true => format!("at {}", limit(from)),
-        false => format!("from {} up", limit(from)),
+        true => limit(from),
+        false => format!("{} or more", limit(from)),
     };
     // The unit word once a sentence.
     let (mean_a, mean_b) = (y_text(mean(low), true), y_text(mean(high), false));
     let way = if related.is_some_and(|r| r > 0.0) { "rises" } else { "falls" };
     [
-        format!("{y} averages {mean_a} where {x} is {up_to}, {mean_b} {from_up}"),
+        format!("{y} averages {mean_a} where {x} is {up_to}, {mean_b} where it is {from_up}"),
+        format!("{y} averages {mean_a} where {x} is {up_to}, {mean_b} at {from_up}"),
         format!("{y} {way} as {x} rises"),
     ]
     .into_iter()
@@ -146,14 +149,16 @@ pub struct ScatterMeta {
     /// The density tone of each cell, row by row; `None` for a blank cell.
     /// Empty when cells are not toned.
     pub tones: Vec<Option<u8>>,
-    /// Largest first, ties in order of first appearance; empty without `--by`.
+    /// As in the key: an order of their own, else the largest first, ties in
+    /// order of first appearance. Empty without `--by`.
     pub groups: Vec<String>,
 }
 
 const MAX_HEIGHT: usize = 500;
 const HUGE: f64 = 1e300;
-/// Groups named in the key before the rest are only counted.
-const KEY_GROUPS: usize = 12;
+/// Groups named in the key before the rest are only counted. Those past the
+/// hues take them again with hollow dots.
+const KEY_GROUPS: usize = 2 * SERIES_HUES;
 
 struct Data {
     /// `(x, y, group)`.
@@ -163,14 +168,16 @@ struct Data {
     groups: Vec<String>,
     missing: usize,
     too_large: usize,
+    /// How many of the points have no group, in words.
+    ungrouped: Option<String>,
 }
 
-fn gather(table: &Table, spec: &ScatterSpec) -> Result<Data> {
+fn gather(table: &Table, spec: &ScatterSpec, asked: &[String]) -> Result<Data> {
     let (xs, ys) = (&table.columns[spec.x], &table.columns[spec.y]);
     let mut points = Vec::with_capacity(table.row_count);
     let mut rows = Vec::with_capacity(table.row_count);
     let mut groups: Vec<String> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut index: HashMap<GroupLabel, usize> = HashMap::new();
     let (mut missing, mut too_large) = (0, 0);
     for (x, y) in xs.values.iter().zip(&ys.values) {
         let row = points.len() + missing + too_large;
@@ -183,19 +190,18 @@ fn gather(table: &Table, spec: &ScatterSpec) -> Result<Data> {
             continue;
         }
         let group = spec.by.map_or(0, |c| {
-            let name = table.columns[c]
-                .label(row)
-                .unwrap_or_else(|| "(none)".to_string());
-            *index.entry(name.clone()).or_insert_with(|| {
-                groups.push(name);
+            let column = &table.columns[c];
+            let key = GroupLabel::of(column, row);
+            *index.entry(key.clone()).or_insert_with(|| {
+                groups.push(key.caption(column));
                 groups.len() - 1
             })
         });
         points.push((*x, *y, group));
         rows.push(row);
     }
-    // The key runs from the largest group down, and so do the colours and the
-    // ties between them.
+    // The key runs in the order of the names where they have one, else from the
+    // largest group down, and so do the colours and the ties between them.
     let mut sizes = vec![0usize; groups.len()];
     for p in &points {
         if let Some(n) = sizes.get_mut(p.2) {
@@ -203,7 +209,11 @@ fn gather(table: &Table, spec: &ScatterSpec) -> Result<Data> {
         }
     }
     let mut order: Vec<usize> = (0..groups.len()).collect();
-    order.sort_by_key(|&g| std::cmp::Reverse(sizes[g]));
+    match super::order::natural(&groups) {
+        Some(places) => order = places,
+        None => order.sort_by_key(|&g| std::cmp::Reverse(sizes[g])),
+    }
+    super::order::places_listed(&mut order, asked, &groups);
     let mut rank = vec![0; groups.len()];
     for (place, &g) in order.iter().enumerate() {
         rank[g] = place;
@@ -219,7 +229,9 @@ fn gather(table: &Table, spec: &ScatterSpec) -> Result<Data> {
         ))
         .hint("pick other columns with -x and -y"));
     }
+    let ungrouped = spec.by.and_then(|c| group::missing_note(table, c, &rows));
     Ok(Data {
+        ungrouped,
         points,
         rows,
         groups,
@@ -253,8 +265,31 @@ pub(crate) fn correlation(points: &[(f64, f64, usize)]) -> Option<f64> {
     r.is_finite().then(|| r.clamp(-1.0, 1.0))
 }
 
-/// The group key as rows of `(column, text, series)`.
-fn key_rows(groups: &[String], width: usize) -> Vec<Vec<(usize, String, usize)>> {
+/// The mark of each group in plain text, in the order of the key. All are
+/// ASCII, so they stay apart with `--ascii`.
+const GROUP_MARKS: [char; KEY_GROUPS] = ['o', 'x', '+', '*', '#', '@', '%', '&', '=', '$', '^', '~', 'v', '<', '>', 's'];
+/// The mark of every group past the ones the key names.
+const REST_MARK: char = ':';
+/// A cell that holds more than one group.
+const MIXED_MARK: char = '?';
+
+fn mark_of(group: usize) -> char {
+    GROUP_MARKS.get(group).copied().unwrap_or(REST_MARK)
+}
+
+/// The hue of a group, and whether its dots are hollow. Only the first `hued`
+/// groups have a look of their own; the rest are grey.
+fn look(group: usize, hued: usize) -> (usize, bool) {
+    match group {
+        g if g < SERIES_HUES => (g, false),
+        g if g < hued => (g - SERIES_HUES, true),
+        _ => (SERIES_HUES, false),
+    }
+}
+
+/// The group key as rows of `(column, text, series)`; `keyed` where each group
+/// has a mark of its own.
+fn key_rows(groups: &[String], hued: usize, width: usize, keyed: bool) -> Vec<Vec<(usize, String, usize)>> {
     let mut entries: Vec<(String, usize)> = groups
         .iter()
         .take(KEY_GROUPS)
@@ -264,11 +299,18 @@ fn key_rows(groups: &[String], width: usize) -> Vec<Vec<(usize, String, usize)>>
                 .chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
                 .collect();
-            (format!("▪ {}", truncate(&name, width - 2)), i)
+            let (hue, hollow) = look(i, hued);
+            let mark = match (keyed, hollow) {
+                (true, _) => mark_of(i),
+                (_, true) => '○',
+                _ => '▪',
+            };
+            (format!("{mark} {}", truncate(&name, width - 2)), hue)
         })
         .collect();
     if groups.len() > KEY_GROUPS {
-        let more = format!("▪ {} more", groups.len() - KEY_GROUPS);
+        let mark = if keyed { REST_MARK } else { '▪' };
+        let more = format!("{mark} {} more", groups.len() - KEY_GROUPS);
         entries.push((more, SERIES_HUES));
     }
     let mut rows: Vec<Vec<(usize, String, usize)>> = Vec::new();
@@ -300,6 +342,11 @@ fn dot(count: u32, surface: Surface) -> char {
     }
 }
 
+/// [`dot`] in colour for a group whose hue another has.
+fn hollow_dot(count: u32) -> char {
+    if count == 1 { '◦' } else { '○' }
+}
+
 /// At this many points in the median cell the faintest tone is of use.
 const DENSE: u32 = 4;
 
@@ -323,9 +370,6 @@ fn tones(per_cell: &[u32]) -> Vec<Option<u8>> {
 /// How much of the range from the least to the most the median may be at
 /// before an axis counts as crowded.
 const CROWDED: f64 = 0.2;
-/// The spread, most over least, at which a crowded axis takes a log scale by
-/// itself, and at which `--log` takes any axis.
-const BY_ITSELF: f64 = 20.0;
 const ASKED: f64 = 10.0;
 
 /// Whether all are above zero and the median lies in the lowest fifth of the
@@ -333,6 +377,56 @@ const ASKED: f64 = 10.0;
 fn crowded_low(sorted: &[f64]) -> bool {
     let (min, max) = (sorted[0], sorted[sorted.len() - 1]);
     min > 0.0 && max > min && percentile(sorted, 0.5) - min <= CROWDED * (max - min)
+}
+
+/// The values an axis has to hold: a level too.
+fn with_level(mut sorted: Vec<f64>, opts: &Options) -> Vec<f64> {
+    sorted.extend(opts.level);
+    sorted.sort_by(f64::total_cmp);
+    sorted
+}
+
+/// Fewer points than this never hide each other for long.
+const FULL_FROM: usize = 5000;
+/// The share of the cells between the middle 90% of both axes that hold four
+/// points or more, from which dots say nothing.
+const FULL: f64 = 0.6;
+
+/// Whether the points of the plot lie so thick that its dots merge into a
+/// block, and only their number still says something: then which axes a scatter
+/// would draw on a log scale.
+pub fn filled(table: &Table, spec: &ScatterSpec, opts: &Options) -> Option<(bool, bool)> {
+    let number = |v: &Value| match v {
+        Value::Num(v) if v.is_finite() => Some(*v),
+        _ => None,
+    };
+    let (xs, ys) = (&table.columns[spec.x].values, &table.columns[spec.y].values);
+    let points: Vec<(f64, f64)> = xs.iter().zip(ys).filter_map(|(x, y)| Some((number(x)?, number(y)?))).collect();
+    if points.len() < FULL_FROM {
+        return None;
+    }
+    let sorted = |pick: fn(&(f64, f64)) -> f64| {
+        let mut v: Vec<f64> = points.iter().map(pick).collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let (xs, ys) = (sorted(|p| p.0), sorted(|p| p.1));
+    let (x_log, y_log) = log_axes(&xs, &ys, ("x", "y"), opts).ok()?;
+    let place = |v: f64, sorted: &[f64], log: bool, cells: usize| {
+        let of = |v: f64| if log { v.log10() } else { v };
+        let (low, high) = (of(sorted[0]), of(sorted[sorted.len() - 1]));
+        (((of(v) - low) / (high - low) * cells as f64) as usize).min(cells - 1)
+    };
+    let (wide, high) = (opts.width.saturating_sub(8).max(20), 16);
+    let mut held = vec![0usize; wide * high];
+    for &(x, y) in &points {
+        held[place(x, &xs, x_log, wide) + wide * place(y, &ys, y_log, high)] += 1;
+    }
+    let ends = |v: &[f64], log, cells| (place(percentile(v, 0.05), v, log, cells), place(percentile(v, 0.95), v, log, cells));
+    let ((x0, x1), (y0, y1)) = (ends(&xs, x_log, wide), ends(&ys, y_log, high));
+    let inner = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| x + wide * y));
+    let cells = (y1 - y0 + 1) * (x1 - x0 + 1);
+    (cells >= 12 && inner.filter(|&i| held[i] >= 4).count() as f64 >= FULL * cells as f64).then_some((x_log, y_log))
 }
 
 /// Which axes are logarithmic.
@@ -350,7 +444,7 @@ fn log_axes(xs: &[f64], ys: &[f64], (x_name, y_name): (&str, &str), opts: &Optio
             .hint(format!("leave {flag} out")));
         }
     }
-    let auto = |v: &[f64]| crowded_low(v) && spread(v) >= BY_ITSELF;
+    let auto = super::logs::unasked;
     let (mut x, mut y) = (auto(xs) || opts.logx, auto(ys) || opts.logy);
     if opts.log {
         let (a, b) = (crowded_low(xs), crowded_low(ys));
@@ -417,6 +511,19 @@ const BRAILLE: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80
 const APART: f64 = 2.5;
 /// Under this, x and y have no linear relation.
 const UNRELATED: f64 = 0.1;
+
+/// Whether every group goes the other way than all points together do: the
+/// trend of the whole is then the groups' places, and says nothing of a point.
+fn turned_within(drawn: &[(f64, f64)], data: &Data, all: f64) -> bool {
+    if data.groups.len() < 2 || data.ungrouped.is_some() {
+        return false;
+    }
+    (0..data.groups.len()).all(|g| {
+        let of: Vec<(f64, f64, usize)> =
+            drawn.iter().zip(&data.points).filter(|(_, p)| p.2 == g).map(|(d, _)| (d.0, d.1, 0)).collect();
+        of.len() >= TRENDED && correlation(&of).is_some_and(|r| r.abs() >= RELATED && r * all < 0.0)
+    })
+}
 
 /// The median, and the spread as a normal's standard deviation would be: by
 /// the median distance from it, else by the middle half.
@@ -528,8 +635,55 @@ pub fn render(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Fram
     Ok((frame, meta))
 }
 
+/// The x and y each cell of a plot stands for.
+fn cells_of(spec: &ScatterSpec, x: &CellScale, x_log: bool, y: &YScale) -> Axes {
+    let edge = |v: f64, log: bool| if log { 10f64.powf(v) } else { v };
+    let w = x.cells();
+    let xs = (0..=w).map(|i| edge(x.lo + (x.hi - x.lo) * i as f64 / w as f64, x_log)).collect();
+    // A row stands for what is nearest its middle, a tick's row for the tick.
+    let per = (y.hi - y.lo) / y.body_rows.max(1) as f64;
+    let ys = (0..=y.rows()).map(|i| edge(y.hi + (0.5 - i as f64) * per, y.log)).collect();
+    let axis = |column, edges| Some(under::Axis::Edges { column, edges });
+    Axes { across: axis(spec.x, xs), up: axis(spec.y, ys), said: Vec::new() }
+}
+
+/// The line of `--target`, in the cells of a finished plot that no point has.
+fn draw_reference(
+    canvas: &mut Canvas,
+    (x, x_log): (&CellScale, bool),
+    y: &YScale,
+    (left, top): (usize, usize),
+    opts: &Options,
+) {
+    let per = y.marks.rows();
+    let fine = opts.marks == Resolution::Braille;
+    if let Some(level) = opts.level.filter(|&v| !y.log || v > 0.0) {
+        let row = if fine { y.dot(level) / per } else { y.nearest_row(level) };
+        super::line::draw_target(canvas, row as f64 + 0.5, "", y, (left, top, x.cells()));
+    }
+    if opts.diagonal {
+        let columns = (2 * x.cells()) as f64;
+        let value = |column: usize| {
+            let v = x.lo + (column as f64 + 0.5) / columns * (x.hi - x.lo);
+            if x_log { 10f64.powf(v) } else { v }
+        };
+        // A mark in a cell stands in the middle of its row.
+        let middle = if fine { 0.0 } else { 0.5 };
+        let height = |v: f64| y.pos(v) / per as f64 - middle;
+        reference::under(canvas, &reference::diagonal((x.cells(), y.rows()), value, height), (left, top));
+    }
+}
+
+/// The sentence of a scatter with a `--target`: first the points on each side.
+fn beside(sides: Option<&String>, said: String, width: usize) -> String {
+    let Some(sides) = sides else { return said };
+    let both = format!("{sides}; {said}");
+    let fits = str_width(&both) <= super::HEADLINE && wrap_notes(std::slice::from_ref(&both), width).len() <= 2;
+    if fits && !said.is_empty() { both } else { sides.clone() }
+}
+
 fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, ScatterMeta)> {
-    let data = gather(table, spec)?;
+    let data = gather(table, spec, &opts.order)?;
     let (x_column, y_column) = (&table.columns[spec.x], &table.columns[spec.y]);
     let width = opts.width;
     let n = data.points.len();
@@ -549,8 +703,19 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
     let title = opts
         .title
         .clone()
-        .unwrap_or_else(|| format!("{} against {}", y_column.name, x_column.name));
-    let key = key_rows(&data.groups, width);
+        .unwrap_or_else(|| {
+            let y = words::for_people(&y_column.name, opts.unit.as_deref());
+            format!("{y} against {}", words::for_people(&x_column.name, None))
+        });
+    // In plain text the groups are told apart by their marks, one to a cell.
+    // Braille dots cannot say whose they are.
+    let keyed =
+        spec.by.is_some() && opts.surface == Surface::Plain && opts.marks != Resolution::Braille;
+    // Hollow dots are for colour: plain text has its own marks for counts, and
+    // braille has no second one.
+    let hollow = opts.surface == Surface::Colour && opts.marks != Resolution::Braille;
+    let hued = if hollow { KEY_GROUPS } else { SERIES_HUES };
+    let key = key_rows(&data.groups, hued, width, keyed);
 
     let bounds = |pick: fn(&(f64, f64, usize)) -> f64| {
         data.points
@@ -561,6 +726,7 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
     };
     let (x0, x1) = bounds(|p| p.0);
     let (y0, y1) = bounds(|p| p.1);
+    let (y0, y1) = opts.level.map_or((y0, y1), |v| (y0.min(v), y1.max(v)));
 
     let sorted = |pick: fn(&(f64, f64, usize)) -> f64| {
         let mut v: Vec<f64> = data.points.iter().map(pick).collect();
@@ -568,7 +734,7 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
         v
     };
     let names = (x_column.name.as_str(), y_column.name.as_str());
-    let (x_log, y_log) = log_axes(&sorted(|p| p.0), &sorted(|p| p.1), names, opts)?;
+    let (x_log, y_log) = log_axes(&sorted(|p| p.0), &with_level(sorted(|p| p.1), opts), names, opts)?;
     let across = |v: f64| if x_log { v.log10() } else { v };
     let up = |v: f64| if y_log { v.log10() } else { v };
     let drawn: Vec<(f64, f64)> = data.points.iter().map(|p| (across(p.0), up(p.1))).collect();
@@ -618,7 +784,13 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
     let outliers = fitted.as_ref().filter(|_| named.is_some());
     // The names a side the sentence takes, and the plot then labels.
     let said_names = std::cell::Cell::new(NAMES);
-    let summary = opts.summary_within(if outliers.is_some() { 3 } else { 2 }, || {
+    let sides = reference::Sides::of(data.points.iter().map(|p| (p.0, p.1)), opts);
+    let line = reference::name(opts, |v| {
+        let v = y_unit.map_or(v.to_string(), |u| u.apply(v));
+        word.as_ref().filter(|w| !repeats(&said_y, w)).map_or(v.clone(), |w| format!("{v} {w}"))
+    });
+    let sides_said = sides.map(|s| s.said(noun(opts.unit.as_deref()), &line));
+    let told = || {
         if data.too_large > 0 {
             return String::new();
         }
@@ -646,6 +818,14 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
                 }
             }
         });
+        let base = match spec.by.zip(r) {
+            Some((by, r)) if turned_within(&drawn, &data, r) => {
+                let (all, each) = if r > 0.0 { ("rises", "falls") } else { ("falls", "rises") };
+                let by = table.columns[by].name.replace(char::is_control, " ");
+                format!("{} {each} as {} rises within each {by}, but {all} over all", names.1, names.0)
+            }
+            _ => base,
+        };
         let Some(fit) = outliers else {
             return base;
         };
@@ -683,7 +863,8 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
             .unwrap_or(1);
         said_names.set(most);
         with(most)
-    });
+    };
+    let summary = opts.summary_within(if outliers.is_some() { 3 } else { 2 }, || beside(sides_said.as_ref(), told(), width));
 
     let head = 1 + subtitle_for(None).len() + summary.len() + key.len() + 1;
     let budget = opts.height.map(|h| h.min(MAX_HEIGHT));
@@ -694,6 +875,9 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
     } else {
         y_linear(y0, y1, rows, false).with_marks(opts.marks)
     };
+    if let Some(level) = opts.level {
+        reference::tick(&mut y, level);
+    }
     if let Some(u) = y_unit {
         y.apply_unit(u);
     }
@@ -711,14 +895,16 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
     // A tall plot in plain text places a lone point on a braille dot, so that
     // two in one row of cells still differ in height. In colour such dots were
     // specks beside the round ones: blind readers took the round 12 of 12 times.
-    let small = opts.surface == Surface::Plain && h >= DOTTED_ROWS;
+    let small = opts.surface == Surface::Plain && h >= DOTTED_ROWS && !keyed;
     let dotted = (!fine && small).then(|| y.clone().with_marks(Resolution::Braille));
     let mut braille = vec![0u8; w * h];
     let mut counts = vec![0u32; places];
-    // Points of each colour in each cell; groups past the hues count as one.
-    let colours = data.groups.len().clamp(1, SERIES_HUES + 1);
+    // Points of each look in each cell; groups past the last count as one.
+    let colours = data.groups.len().clamp(1, hued + 1);
     let mut in_cell = vec![0u32; w * h * colours];
-    for &(px, py, group) in &data.points {
+    let mut owner: Vec<Option<char>> = vec![None; if keyed { w * h } else { 0 }];
+    let mut row_ids = opts.track_rows.then(|| vec![Vec::new(); w * h]);
+    for (&(px, py, group), &id) in data.points.iter().zip(&data.rows) {
         let (dx, dy) = (x.dot(across(px)), y.dot(py));
         // A mark in a cell stands in the middle of its row, where a tick's
         // label stands: it takes the row of the nearest tick. On dots it has
@@ -727,6 +913,9 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
         // The dot says where in its row the point lies, the tick at its middle.
         let sub = dotted.as_ref().map_or(0, |finer| finer.dot(py).saturating_sub(2 + 4 * row).min(3));
         let cell = row * w + dx / 2;
+        if let Some(ids) = &mut row_ids {
+            ids[cell].push(id);
+        }
         if dotted.is_some() {
             braille[cell] |= BRAILLE[dx % 2][sub];
         }
@@ -737,6 +926,10 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
             counts[cell] += 1;
         }
         in_cell[cell * colours + group.min(colours - 1)] += 1;
+        if let Some(held) = owner.get_mut(cell) {
+            let mark = mark_of(group);
+            *held = Some(if held.is_none_or(|m| m == mark) { mark } else { MIXED_MARK });
+        }
     }
     let marks = counts.iter().filter(|&&c| c > 0).count();
 
@@ -760,6 +953,7 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
         let toned = opts.surface == Surface::Colour && !tones.is_empty();
         let cells = if marks == 1 { "cell" } else { "cells" };
         notes.push(match (fine, opts.surface) {
+            _ if keyed => format!("{n} {one}s in {held} {cells}, one mark to a cell"),
             (true, _) => {
                 let how = if toned {
                     format!("{shade} cells hold more {one}s")
@@ -849,6 +1043,7 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
             rows_of(data.missing)
         ));
     }
+    notes.extend(data.ungrouped.clone());
     if data.too_large > 0 {
         notes.push(format!(
             "{} {} beyond 1e300 not shown",
@@ -866,8 +1061,36 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
         }
         shared += usize::from(cell.iter().filter(|&&c| c > 0).count() > 1);
     }
-    if spec.by.is_some() {
-        notes.push("groups differ by colour only".to_string());
+    if keyed {
+        if owner.contains(&Some(MIXED_MARK)) {
+            notes.push(format!("{MIXED_MARK} is a cell with points of more than one group"));
+        }
+        // A group all of whose cells are shared, or lie under a number.
+        let covered: Vec<usize> = numbered.iter().map(|&((cx, cy), _)| cy * w + cx).collect();
+        let unseen: Vec<String> = (0..data.groups.len().min(KEY_GROUPS))
+            .filter(|&g| {
+                let mark = Some(mark_of(g));
+                !owner.iter().enumerate().any(|(at, &m)| m == mark && !covered.contains(&at))
+            })
+            .map(|g| data.groups[g].replace(char::is_control, " "))
+            .collect();
+        if !unseen.is_empty() {
+            notes.push(format!(
+                "not seen alone in any cell: {}",
+                unseen.join(", ")
+            ));
+        }
+        if data.groups.len() > KEY_GROUPS {
+            notes.push(format!("groups past {KEY_GROUPS} share {REST_MARK} and are not told apart"));
+        }
+    } else if spec.by.is_some() {
+        notes.push(match opts.surface {
+            Surface::Plain => "dots do not tell the groups apart; drop --fine for a mark each".to_string(),
+            Surface::Colour if hollow && data.groups.len() > SERIES_HUES => {
+                "○ groups have the colours of ▪ groups, with hollow dots".to_string()
+            }
+            Surface::Colour => "groups differ by colour only".to_string(),
+        });
         if shared > 0 && opts.surface == Surface::Colour {
             let cells = if shared == 1 { "cell holds" } else { "cells hold" };
             notes.push(format!(
@@ -875,8 +1098,12 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
             ));
         }
     }
-    if data.groups.len() > SERIES_HUES {
-        notes.push(format!("groups past {SERIES_HUES} are grey"));
+    match data.groups.len().saturating_sub(hued) {
+        // Plain text has said it in marks.
+        _ if opts.surface == Surface::Plain => {}
+        0 => {}
+        1 => notes.push("the last group is grey".to_string()),
+        past => notes.push(format!("the last {past} groups share one grey")),
     }
     notes.extend(table.notes.iter().cloned());
     // The numbered names have their own lines, right under the axis.
@@ -921,22 +1148,27 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
                 let held = (0..colours).filter(|&g| tally[g] > 0);
                 let series = held.min_by_key(|&g| (totals[g], g)).unwrap_or(0);
                 let points: u32 = tally.iter().sum();
-                let ch = if fine {
+                let ch = if let Some(mark) = owner.get(cy * w + cx).copied().flatten() {
+                    mark
+                } else if fine {
                     canvas.get(left + cx, top + cy).ch
                 } else if dotted.is_some() && points == 1 {
                     char::from_u32(0x2800 + u32::from(braille[cy * w + cx])).unwrap_or('·')
+                } else if look(series, hued).1 {
+                    hollow_dot(points)
                 } else {
                     dot(points, opts.surface)
                 };
                 let tone = tones.get(cy * w + cx).copied().flatten();
                 let role = tone.map_or(Role::Mark, Role::Density);
-                canvas.put(left + cx, top + cy, ch, role, Some(series));
+                canvas.put(left + cx, top + cy, ch, role, Some(look(series, hued).0));
             }
         }
     }
     if opts.surface == Surface::Colour {
         paint_panel(&mut canvas, (left, top), w, h, false);
     }
+    draw_reference(&mut canvas, (&x, x_log), &y, (left, top), opts);
     let role = match opts.surface {
         Surface::Colour => Role::Paint {
             fg: Tone::Mark,
@@ -986,6 +1218,7 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
             lines.push(format!("{}: n={count}", plain(name)));
         }
         let points: Vec<(f64, f64)> = data.points.iter().map(|p| (p.0, p.1)).collect();
+        lines.extend(sides.map(|s| s.stat(&reference::name(opts, str::to_string))));
         lines.extend(stats::scatter(&x_column.name, &y_column.name, &points));
         if let Some(fit) = fitted.as_ref().filter(|_| named.is_some()) {
             let of = |log: bool, name: &str| {
@@ -1020,6 +1253,12 @@ fn draw(table: &Table, spec: &ScatterSpec, opts: &Options) -> Result<(Frame, Sca
     } else {
         Vec::new()
     };
+    let under = cells_of(spec, &x, x_log, &y);
+    let rect = (left, top, w, h);
+    match row_ids {
+        Some(rows) => canvas.lies_under(rect, under::Indexed { under, width: w, rows }),
+        None => canvas.lies_under(rect, under),
+    }
     let meta = ScatterMeta {
         x: left,
         y: top,

@@ -311,6 +311,13 @@ pub fn parse_time(s: &str, day_first: bool) -> Option<Stamp> {
         let year = i64::from(c.digits(4, 4)?);
         return quarter(year, q).filter(|_| c.done());
     }
+    // `Thu, 01 Jan 2026 09:30:00 +0000`, as mail and web servers write it.
+    if let Some((day, rest)) = s.split_once(", ") {
+        let named = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&day);
+        if named && rest.starts_with(|c: char| c.is_ascii_digit()) {
+            return parse_time(rest.strip_suffix(" GMT").map_or(rest.to_string(), |r| format!("{r}Z")).as_str(), true);
+        }
+    }
     if first.is_ascii_alphabetic() {
         return parse_month_first(&mut c);
     }

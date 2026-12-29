@@ -46,14 +46,14 @@ fn daily_series_with_weekly_swing_and_sale_spike_draws_period_mean_over_faint_da
         let val = 1200.0 + (i as f64) * 8.0 + swing + noise + sale;
         csv.push_str(&format!("{},{:.0}\n", add_days(19723 + i), val));
     }
-    let out = trend(&["line", "-x", "date", "-y", "visits", "-w", "100"], &csv);
+    let out = trend(&["line", "--auto", "-x", "date", "-y", "visits", "-w", "100"], &csv);
     let f = flat(&out);
     assert!(
         (f.contains("mean of each week") || f.contains("mean of each month")) && f.contains("single days"),
         "expected period mean over faint days:\n{out}"
     );
     // --raw must bypass smoothing.
-    let raw = trend(&["line", "-x", "date", "-y", "visits", "--raw", "-w", "100"], &csv);
+    let raw = trend(&["line", "--auto", "-x", "date", "-y", "visits", "--raw", "-w", "100"], &csv);
     assert!(!flat(&raw).contains("mean of each"), "--raw should not smooth:\n{raw}");
 }
 
@@ -68,7 +68,7 @@ fn midweek_start_45_day_weekly_swing_still_smooths_by_week() {
         let noise = ((i * 19) % 13) as f64 - 6.0;
         csv.push_str(&format!("{},{:.1}\n", add_days(day_num), 200.0 + (i as f64) * 1.5 + swing + noise));
     }
-    let out = trend(&["line", "-x", "date", "-y", "checkins", "-w", "100"], &csv);
+    let out = trend(&["line", "--auto", "-x", "date", "-y", "checkins", "-w", "100"], &csv);
     let f = flat(&out);
     assert!(f.contains("mean of each week") && f.contains("single days"), "expected weekly mean:\n{out}");
 }

@@ -254,7 +254,7 @@ fn the_scatter_sentence_counts_both_ends() {
     // A fifth of 60 at each end: up to 700 + 11 × 27, and from 700 + 48 × 27.
     let mean = |from: u32, to: u32| (from..to).map(|i| 500.0 / f64::from(10 + i) / 12.0).sum::<f64>();
     let want = format!(
-        "mpg averages {:.2} where kg is up to 997, {:.1} from 1,996 up",
+        "mpg averages {:.2} where kg is 997 or less, {:.1} where it is 1,996 or more",
         mean(0, 12),
         mean(48, 60)
     );
@@ -294,26 +294,26 @@ fn a_peak_on_a_mark_is_left_out_of_the_sentence() {
     let short = "v rose from 20 to 500 at 17, then fell to 10";
     let long = "v rose from 20 to 500 at 17, then fell to 10";
     // The automatic note states it, as does the mark asked for.
-    assert_eq!(sentence(&[], &data), short);
-    assert_eq!(sentence(&["--mark", "max"], &data), short);
+    assert_eq!(sentence(&["--auto"], &data), short);
+    assert_eq!(sentence(&["--auto", "--mark", "max"], &data), short);
     // No mark, or a mark of something else.
-    assert_eq!(sentence(&["--mark", "none"], &data), long);
+    assert_eq!(sentence(&["--auto", "--mark", "none"], &data), long);
     // The end is the low the mark states.
     let other = "v rose from 20 to 500 at 17, then fell to 10";
-    assert_eq!(sentence(&["--mark", "min"], &data), other);
+    assert_eq!(sentence(&["--auto", "--mark", "min"], &data), other);
     // An x with a name of its own says no value.
-    assert!(sentence(&["--mark", "17=deploy"], &data).starts_with("averaged ") && sentence(&["--mark", "17=deploy"], &data).contains(" (deploy) and "));
+    assert!(sentence(&["--auto", "--mark", "17=deploy"], &data).starts_with("averaged ") && sentence(&["--auto", "--mark", "17=deploy"], &data).contains(" (deploy) and "));
 }
 
 #[test]
 fn a_low_on_a_mark_is_left_out_of_the_sentence() {
     let data = curve(&[20, 22, 21, 2, 23, 22, 30]);
     let low_stated = "v fell from 20 to 2 at 3, then rose to 30";
-    assert_eq!(sentence(&["--mark", "min"], &data), low_stated);
+    assert_eq!(sentence(&["--auto", "--mark", "min"], &data), low_stated);
     let long = "v fell from 20 to 2 at 3, then rose to 30";
-    assert_eq!(sentence(&["--mark", "none"], &data), long);
+    assert_eq!(sentence(&["--auto", "--mark", "none"], &data), long);
     let peak_stated = "v fell from 20 to 2 at 3, then rose to 30";
-    assert_eq!(sentence(&["--mark", "max"], &data), peak_stated);
+    assert_eq!(sentence(&["--auto", "--mark", "max"], &data), peak_stated);
 }
 
 #[test]
@@ -466,5 +466,50 @@ fn every_bar_is_quoted_as_the_file_has_it() {
             })
             .collect();
         bar_values(&rows);
+    }
+}
+
+#[test]
+fn stats_only_gives_the_lines_stats_adds_and_no_chart() {
+    let line = series_csv(&[412, 380, 655, 702].map(Some));
+    let bars = "name,n\na,1\na,2\nb,3\n";
+    let checks = "run,test,status\n1,a,pass\n2,a,fail\n";
+    for (args, data) in [
+        (vec!["line"], line.as_str()),
+        (vec!["bar"], bars),
+        (vec!["checks"], checks),
+        (vec!["hist", "--ascii"], line.as_str()),
+    ] {
+        let with = |flags: &[&str]| trend(&[&args[..], &["-w", "80"], flags].concat(), data);
+        let plain = with(&[]);
+        let full = with(&["--stats"]);
+        let added = full.strip_prefix(&plain).unwrap().strip_prefix('\n').unwrap();
+        assert!(!added.is_empty(), "{args:?}");
+        assert_eq!(with(&["--stats-only"]), added, "{args:?}");
+    }
+}
+
+#[test]
+fn stats_only_refuses_what_is_not_one_piece_of_text() {
+    // `explore` is a word of its own only at the front.
+    for extra in [
+        &["--follow"][..],
+        &["--format", "runs"],
+        &["--format", "live"],
+        &["explore"],
+    ] {
+        let mut args: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+        args.push("--stats-only".to_string());
+        let mut reader = "a,b\n1,2\n".as_bytes();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(
+            &args,
+            Input { reader: &mut reader, is_terminal: false },
+            Output { writer: &mut out, is_terminal: false },
+            &mut err,
+        );
+        assert_eq!(code, 2, "{args:?}");
+        assert!(out.is_empty(), "{args:?}");
+        assert!(String::from_utf8(err).unwrap().contains("--stats-only"), "{args:?}");
     }
 }

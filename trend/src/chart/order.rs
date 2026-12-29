@@ -47,8 +47,20 @@ fn calendar(name: &str, list: &[&str]) -> Option<f64> {
 
 /// Whether the names are all months, or all weekdays.
 pub fn is_calendar(names: &[String]) -> bool {
-    let all = |list: &[&str]| names.iter().all(|n| calendar(&n.trim().to_lowercase(), list).is_some());
-    !names.is_empty() && (all(&MONTHS) || all(&DAYS))
+    !names.is_empty() && calendar_order(names).is_some()
+}
+
+/// The names in calendar order, Monday or January first, when all are weekdays
+/// or all are months; `None` otherwise. Names of one day or month keep the
+/// order they came in.
+pub fn calendar_order(names: &[String]) -> Option<Vec<usize>> {
+    let ranks = |list: &[&str]| -> Option<Vec<f64>> {
+        names.iter().map(|n| calendar(&n.trim().to_lowercase(), list)).collect()
+    };
+    let ranks = ranks(&DAYS).or_else(|| ranks(&MONTHS))?;
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by(|&a, &b| ranks[a].total_cmp(&ranks[b]));
+    Some(order)
 }
 
 /// The numbers in a name and the text around them, letters lowered:
@@ -256,6 +268,21 @@ pub fn natural(names: &[String]) -> Option<Vec<usize>> {
         order.sort_by(|&a, &b| compare(&keys[a], &keys[b]));
     }
     Some(order)
+}
+
+/// Rows whose names `--order` lists go first, as listed; the rest follow as
+/// they are.
+pub(super) fn listed<T>(rows: &mut [T], order: &[String], name: impl Fn(&T) -> &str) {
+    if !order.is_empty() {
+        rows.sort_by_key(|row| order.iter().position(|o| o == name(row)).unwrap_or(order.len()));
+    }
+}
+
+/// [`listed`], for the places of `names`.
+pub(super) fn places_listed(places: &mut [usize], order: &[String], names: &[String]) {
+    if !order.is_empty() {
+        places.sort_by_key(|&i| order.iter().position(|o| *o == names[i]).unwrap_or(order.len()));
+    }
 }
 
 /// The period of time a name is, as its kind and its first and last day:

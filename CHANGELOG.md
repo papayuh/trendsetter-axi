@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- 29 new kinds: `roc`, `pr`, `calibration`, `confusion`, `residuals`, `loss`, `violin`, `ridge`, `box`, `swarm`, `ecdf`, `calendar`, `corr`, `density`, `candle`, `waterfall`, `bump`, `flow`, `treemap`, `contour`, `cluster`, `network`, `map`, `surface`, `fit`, `qq`, `overview`, `pairs` and `survival`. `trend explore` opens a chart full screen, and `trend FILE` in a terminal opens a list of the file's columns.
+- `--facet` with `--by` or several `-y` draws those lines in each of at most four panels; on bars it draws a bar for each pair.
+- Under a title of two or more lines, a lead that closed is told, not who ends highest.
+- `--out FILE.png` or `FILE.svg` saves the chart; an existing file is never overwritten. The chart tool of Claude Code and Pi takes it as `out`.
+- Flat Parquet files and gzipped files are read, told by their first bytes, not their names. A list of numbers on stdin needs no header.
+- **A chart is what was asked.** Lines are one joined stroke through their rows, on one plot, on an axis near their values, with no mark that no flag asked for. Period means now need `--auto`, panels `--facet`, picked marks `--mark auto`, an area `--style area`. Scripts that relied on the old picks need those flags.
+- Bars, grouped bars and heat cells of several rows are their mean, whatever the column is called, and say so; `--sum` adds them up. `--share` still totals.
+- `--where year=2007` finds the rows as the file writes them, a filter that finds nothing says what the column holds, and `--from`/`--to` refuse a measure on the x axis instead of filtering it.
+- Columns of 8-digit days, of seconds or milliseconds since 1970 and of mail dates are read as times by their values; `--time COL` says so where they are not. A column nine tenths of whose cells are numbers is numbers, and the others are listed.
+- Histograms of thousands of values have a bin for each column of the plot, and no longer claim two groups from a dip. One log rule for scatter and distributions, stricter than before. A scatter that would be a block is drawn as `density`; a box with over 300 outliers marks the 1% and 99%.
+- Sentences lead with a short stretch far off a line's level, or with the low a line has risen from since; columns of unlike units are never ranked. Labels and sentences round alike.
+- `trend` reads its own finished chart before it prints: lines that run into each other become means of whole periods at any length, faint names are lifted to a contrast of 3 to 1, `--better` lights the line that got worse, a headline may not pass over a larger turn, and bars of a count beside its total also say who leads by the share.
+- `trend overview FILE`: a line per column with type, percent missing, a small histogram or the top names, and two charts to try next. `trend FILE` draws it where it stopped with "cannot tell which chart to draw" before. **A script that relied on exit code 2 there now gets exit code 0 and the overview**; with `-x`, `-y` or any flag of a chart the error stays.
+- `--target N` draws a level on a scatter, and `--target x` draws the line y = x under a scatter or lines (a ROC curve, predicted against actual), with the points above and below counted.
+- `--order A,B,C` puts groups in a given order, for bars, distributions, heat rows and scatter; `--as-is` keeps the file's order for distributions too.
+- Values from 0 to 1 that reach past 0.5, such as scores and shares, no longer get a log axis unasked. `--log` still draws one.
+- Scatter keys follow the order of the names where they have one, and groups 9 to 16 have hollow dots in the eight colours instead of one shared grey.
+- `--ci` draws the 95% t interval of each mean: whiskers on `bar --mean`, a faint band behind a line of the means at each x.
 
 - Add `dashboard(figures)` for responsive, single-screen styled chart grids. Static output returns text; `interactive=True` opts into exact line/bar/scatter hover and scatter brushing, with optional callback-driven live refresh. Heatmaps and unsupported figures retain their existing static renderer. Resize and refresh clear stale selection coordinates; terminal modes restore on quit and errors. Add a real four-chart example, PTY-recorded screenshot/GIF and no-TTY layout, resize, refresh and cleanup tests. Existing agent output stays unchanged.
 

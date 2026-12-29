@@ -407,7 +407,7 @@ fn cli_picks_and_draws_histograms() {
     assert_eq!(trend(&["hist", "-y", "ms"], csv).1, auto);
     let (_, out, _) = trend(&["hist", "--unit", "ms", "--title", "T", "--bins=2"], csv);
     assert!(out.starts_with("T\n4 values · median 2 ms · "), "{out}");
-    assert!(out.contains(" ms\nhalf are between 2 and 4 ms"), "{out}");
+    assert!(out.contains(" ms\nhalf are between 1.75 and 3.75 ms"), "{out}");
 }
 
 #[test]
@@ -415,7 +415,7 @@ fn cli_errors() {
     fails(
         &["hist", "-y", "v"],
         "v\n1\nlots\n",
-        "trend: column 'v' is not numeric\n  row 2 (line 3): 'lots'\n  leave the cell empty for a gap",
+        "trend: column 'v' is not numeric\n  row 2 (line 3): 'lots'\n  leave the cell empty for a gap\n  or name what stands for missing: --na VALUE",
     );
     fails(
         &["hist", "-y", "v"],
@@ -594,7 +594,8 @@ fn every_width_has_the_same_bins() {
             (meta.edges, meta.counts, frame.meta.stats, said.join(" "))
         };
         let wide = at(80);
-        for width in [48, 64, 100, 120, 144] {
+        // Thousands of values take a bin a column: a narrow plot joins them.
+        for width in [48, 64, 100, 120, 144].into_iter().filter(|&w| w >= 80 || values.len() < 2000) {
             assert_eq!(at(width), wide, "{name} at {width}");
         }
     }

@@ -145,7 +145,7 @@ fn counts_are_printed_only_where_every_one_fits_and_the_bins_stay() {
             let lines = grid(&frame.to_plain());
             let noted = lines[meta.y - 1..meta.y + meta.h]
                 .iter()
-                .filter(|l| l[meta.x..].iter().any(char::is_ascii_digit))
+                .filter(|l| l.get(meta.x..).is_some_and(|l| l.iter().any(char::is_ascii_digit)))
                 .count();
             assert!(noted <= 1, "{}", frame.to_plain());
         }

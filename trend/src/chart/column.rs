@@ -25,6 +25,7 @@ use crate::num::{derived, full_grouped, tidy, Unit};
 use crate::scale::{full_date, Grain};
 use crate::summary;
 use crate::theme::Tone;
+use crate::under::{Span, Spot, Under};
 use crate::time::{DateTime, Zone};
 use crate::width::str_width;
 
@@ -97,6 +98,22 @@ struct Steps {
     numeric: bool,
     /// What every name leaves unsaid: the year or the day they share.
     shared: Option<String>,
+}
+
+/// The steps under the columns, `pitch` cells to each.
+#[derive(Debug)]
+struct Places {
+    pitch: usize,
+    spans: Vec<Span>,
+    /// The value printed on each column.
+    said: Vec<String>,
+}
+
+impl Under for Places {
+    fn at(&self, x: usize, _: usize) -> Option<Spot> {
+        let i = x / self.pitch.max(1);
+        Some(Spot { spans: vec![self.spans.get(i)?.clone()], said: self.said.get(i)?.clone() })
+    }
 }
 
 /// Whole steps between sorted places: the smallest, when all the others are
@@ -574,6 +591,10 @@ fn steps(table: &Table, spec: &ColumnSpec, opts: &Options) -> Option<Steps> {
             slot.value = slot.value.map(|v| (v * 10.0 + 1e-7).round() / 10.0);
         }
     }
+    let value = spec.value.map(|c| &table.columns[c]);
+    for note in &mut steps.notes {
+        *note = super::bar::with_sum(std::mem::take(note), value, opts);
+    }
     let missing = steps.slots.len() - values;
     if missing > 0 {
         steps.notes.push(format!("–: no value ({missing})"));
@@ -985,7 +1006,11 @@ fn draw(
     } else if mean {
         parts.push(format!("mean {shown_name}"));
     } else {
-        parts.extend(measured.clone());
+        let added = value.is_some() && repeats(table, spec.name);
+        match added {
+            true => parts.push(format!("total {shown_name}")),
+            false => parts.extend(measured.clone()),
+        }
         // A ratio turned into percent says so under a title that does not.
         let turned = opts.title.is_some() && value_name.ends_with(IN_PERCENT);
         parts.extend((turned && measured.is_none()).then(|| value_name.clone()));
@@ -1042,7 +1067,14 @@ fn draw(
         if let Some(marked) = marked {
             return marked.summary.clone();
         }
-        let show = |v: f64| exact(v, unit, unit_word.as_deref());
+        // A value as its label has it, where that is whole: never two numbers
+        // for one bar.
+        let label = |v: f64| {
+            let i = values.iter().position(|&held| held == v)?;
+            let text = labels.text.get(i).filter(|_| labels.times == 1.0 && labels.word.is_none())?;
+            Some(unit_word.as_deref().map_or(text.clone(), |w| format!("{text} {w}")))
+        };
+        let show = |v: f64| label(v).unwrap_or_else(|| exact(v, unit, unit_word.as_deref()));
         let said = match opts.asked() {
             // The end asked about, then the other one.
             true => {
@@ -1255,6 +1287,34 @@ fn draw(
         }
         None => Vec::new(),
     };
+    if counted.is_none() {
+        let column = &table.columns[spec.name];
+        let steps = Places {
+            pitch,
+            said: drawn.iter().map(|d| d.label.clone()).collect(),
+            spans: slots
+                .iter()
+                .enumerate()
+                .map(|(i, slot)| match &steps.clock {
+                    Some((grain, zone)) => {
+                        let naive = |v: &Value| !matches!(v, Value::Time { naive: false, .. });
+                        let zone = if column.values.iter().all(naive) { &Zone::Utc } else { zone };
+                        let utc = |place: i64| {
+                            let wall = date_at(place, *grain).to_ms();
+                            (wall - (zone.wall_ms(wall) - wall)) as f64
+                        };
+                        let step = slots.get(1).map_or(1, |s| s.key - slots[0].key);
+                        let to = slots.get(i + 1).map_or(slot.key + step, |s| s.key);
+                        let (from, to) = (utc(slot.key), utc(to));
+                        Span::Between { column: spec.name, from, to, closed: false }
+                    }
+                    None => Span::Names { column: spec.name, names: vec![slot.full.clone()] },
+                })
+                .collect(),
+        };
+        let rows = (names_row + 1).saturating_sub(top);
+        canvas.lies_under((start, top, slots.len() * pitch, rows), steps);
+    }
     let meta = ColumnMeta {
         columns: drawn,
         zero_row,
